@@ -35,11 +35,11 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
 - Tier: gated (launches third-party GUI app, owner present). Hard stops: none.
 
 ### Task 0b — Docker test server (`test-server/`)
-- Principle (owner decision): the container runs logic only. Card art and card data live on the host and are bind-mounted. Image stays small (target < 500 MB, expected ~250 MB: python slim + deps + ~70 MB of code/templates).
+- Principle (owner decision): the container runs logic only. Card art lives on the host and is bind-mounted. Card logic/data definitions (`spirit/game/scripts/cards`) stay in the image: the server likely needs them to run. Image stays small (target < 500 MB, expected ~250 MB: python slim + deps + ~70 MB of code/templates).
 - Change: `test-server/Dockerfile`, `entrypoint.sh`, `compose.yaml`, `fetch-assets.sh`, `README.md`.
   - **Image** (`python:3.12-slim`, upstream pinned to commit `633f5e073b2a89a8c9b4357c59d3cb4a4f36b9be` via build arg): upstream code downloaded at build, then `rm -rf spirit/assets/cards` before the layer is committed, so card art never enters the image (1.83 GB of the 1.96 GB repo). `pip install -r requirements.txt`. Non-root user.
-  - **Host assets** (`fetch-assets.sh`): sparse, partial clone of the same pinned commit into `~/ptcgo-test-server/spirit-assets/` (`git clone --filter=blob:none --sparse`, `sparse-checkout set spirit/assets/cards spirit/game/scripts/cards`, checkout the SHA). Data only; nothing from it is executed on the host. Outside this repo (never committed).
-  - **Mounts** in `compose.yaml`: `spirit/assets/cards` read-only (card art); `spirit/game/scripts/cards` read-only (card data definitions: Python executed inside the container only; mounted so custom cards need no rebuild); named volume for `spirit/assets/generatedBundleCache` (server-generated bundles, writable); named volume for DB + cert. Loopback-only ports `127.0.0.1:8000`, `127.0.0.1:39389`; `SPIRIT_PUBLIC_HOST=127.0.0.1`. No other host mounts.
+  - **Host assets** (`fetch-assets.sh`): sparse, partial clone of the same pinned commit into `~/ptcgo-test-server/spirit-assets/` (`git clone --filter=blob:none --sparse`, `sparse-checkout set spirit/assets/cards`, checkout the SHA). Data only; nothing from it is executed on the host. Outside this repo (never committed).
+  - **Mounts** in `compose.yaml`: `spirit/assets/cards` read-only (card art, the only bind mount); named volume for `spirit/assets/generatedBundleCache` (server-generated bundles, writable); named volume for DB + cert. Loopback-only ports `127.0.0.1:8000`, `127.0.0.1:39389`; `SPIRIT_PUBLIC_HOST=127.0.0.1`. No other host mounts.
   - **Entrypoint** mirrors upstream `run.sh` minus venv: cert if `server.crt` missing, `setup_db.py` if DB missing, `python -m spirit.main`.
 - Sketch (final text reviewed at build):
   ```dockerfile
@@ -58,7 +58,7 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
   - `docker compose up -d` healthy; `curl -i http://127.0.0.1:8000/patch/manifest.json` returns 200; `nc -z 127.0.0.1 39389` succeeds; ports not reachable on the LAN interface.
   - Card art is served from the mount: a known card bundle is generated on first start; deleting the mount makes startup fail loudly (not silently serve nothing).
   - `docker compose down -v` removes volumes; host assets dir untouched.
-- Tier: gated. Hard stops: new tool/service (third-party code in Docker), Dockerfile, shell scripts, build-time fetch and host `git clone` (data only, pinned SHA). Needs owner approval of the final files before first build or fetch. Host download is ~1.9 GB once.
+- Tier: gated. Hard stops: new tool/service (third-party code in Docker), Dockerfile, shell scripts, build-time fetch and host `git clone` (data only, pinned SHA). Needs owner approval of the final files before first build or fetch. Host download is ~1.8 GB once.
 - Unverified until build: whether the server writes into `assets/cards` (if so the mount cannot be read-only); the exact DB path (`ptcgo_server.db` per `run.sh`); that `generatedBundleCache` is the only runtime-written asset dir.
 
 ### Task 1 — Package scaffold + `CakeConfig` parse/serialize
