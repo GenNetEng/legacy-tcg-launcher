@@ -6,6 +6,8 @@ public enum CakeConfigError: Error, Equatable, Sendable {
     /// `number` is 1-based.
     case malformedLine(number: Int, text: String)
     case emptyValue(String)
+    /// Value contains a line break (would inject extra keys on serialize).
+    case invalidValue(String)
 }
 
 /// The seven keys of PTCGO's `Contents/Resources/cake.cfg`.
@@ -13,7 +15,7 @@ public enum CakeConfigError: Error, Equatable, Sendable {
 /// Format: `key=value` lines separated by `\n`, no trailing newline.
 /// `serialize()` always emits keys in the canonical order, which matches the
 /// shipped file, so `parse` then `serialize` is byte-identical for it.
-public struct CakeConfig: Equatable, Sendable {
+public struct CakeConfig: Codable, Equatable, Sendable {
     public var hostname: String
     public var versionURL: String
     public var assetURL: String
@@ -70,6 +72,22 @@ public struct CakeConfig: Equatable, Sendable {
             androidAppSecret: values["AndroidAppSecret"]!,
             windowsAppSecret: values["WindowsAppSecret"]!, macAppSecret: values["MacAppSecret"]!
         )
+    }
+
+    /// Same value rules as `parse`: non-empty, no line breaks. Call on configs
+    /// that did not come through `parse` (e.g. decoded JSON, UI input).
+    public func validate() throws {
+        let pairs = [
+            ("hostname", hostname), ("versionURL", versionURL), ("assetURL", assetURL),
+            ("IOSAppSecret", iosAppSecret), ("AndroidAppSecret", androidAppSecret),
+            ("WindowsAppSecret", windowsAppSecret), ("MacAppSecret", macAppSecret),
+        ]
+        for (key, value) in pairs {
+            guard !value.isEmpty else { throw CakeConfigError.emptyValue(key) }
+            guard !value.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) else {
+                throw CakeConfigError.invalidValue(key)
+            }
+        }
     }
 
     public func serialize() -> String {

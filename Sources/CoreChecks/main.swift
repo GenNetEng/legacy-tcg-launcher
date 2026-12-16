@@ -66,5 +66,121 @@ do {
     check("value containing '=' kept", cfg.iosAppSecret == "a=b=c" && cfg.serialize() == spirit.replacingOccurrences(of: "ios-secret", with: "a=b=c"))
 } catch { check("value containing '=' kept", false, "\(error)") }
 
+
+// MARK: ProfileStore
+
+let sampleCfg = try! CakeConfig.parse(spirit)
+func tempDir() -> URL {
+    let d = FileManager.default.temporaryDirectory.appendingPathComponent("corechecks-\(UUID().uuidString)")
+    return d.appendingPathComponent("store") // does not exist yet: store must create it
+}
+func mode(_ url: URL) -> Int? {
+    (try? FileManager.default.attributesOfItem(atPath: url.path))?[.posixPermissions] as? Int
+}
+func expectStoreError(_ name: String, _ expected: ProfileStoreError, _ body: () throws -> Void) {
+    do { try body(); check(name, false, "no error thrown") }
+    catch let e as ProfileStoreError { check(name, e == expected, "got \(e)") }
+    catch { check(name, false, "wrong error type") }
+}
+
+do {
+    let dir = tempDir()
+    let store = ProfileStore(directory: dir)
+    let file = dir.appendingPathComponent("profiles.json")
+    let a = try store.create(name: "Spirit", config: sampleCfg)
+    check("store: reload via fresh instance", try ProfileStore(directory: dir).list() == [a])
+    check("store: get by id", try store.get(a.id) == a)
+
+    var other = sampleCfg; other.hostname = "example.test"
+    let b = try store.create(name: "Other", config: other)
+    var a2 = a; a2.config = other
+    try store.update(a2)
+    let reloaded = try ProfileStore(directory: dir).list()
+    check("store: update persists, creation order stable", reloaded == [a2, b])
+    check("store: file mode 0600 after create+update", mode(file) == 0o600, "\(String(describing: mode(file)))")
+    check("store: dir mode 0700", mode(dir) == 0o700, "\(String(describing: mode(dir)))")
+
+    try store.delete(a.id)
+    check("store: delete removes", try store.list() == [b])
+    expectStoreError("store: get unknown id", .notFound(a.id)) { _ = try store.get(a.id) }
+    expectStoreError("store: delete unknown id", .notFound(a.id)) { try store.delete(a.id) }
+    expectStoreError("store: update unknown id", .notFound(a.id)) { try store.update(a) }
+
+    expectStoreError("store: empty name rejected", .emptyName) { _ = try store.create(name: "  ", config: sampleCfg) }
+    expectStoreError("store: duplicate name rejected (case-insensitive)", .duplicateName) { _ = try store.create(name: "OTHER", config: sampleCfg) }
+    let c = try store.create(name: "Third", config: sampleCfg)
+    var c2 = c; c2.name = "oThEr"
+    expectStoreError("store: update to duplicate name rejected", .duplicateName) { try store.update(c2) }
+
+    let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0 != "profiles.json" }
+    check("store: no temp files left", leftovers.isEmpty, "\(leftovers)")
+    try? FileManager.default.removeItem(at: dir.deletingLastPathComponent())
+} catch { check("store: happy path", false, "\(error)") }
+
+do {
+    let dir = tempDir()
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let file = dir.appendingPathComponent("profiles.json")
+    let garbage = Data("{not json \(sampleCfg.macAppSecret)".utf8)
+    try garbage.write(to: file)
+    let store = ProfileStore(directory: dir)
+    expectStoreError("corrupt: list throws", .corruptStore) { _ = try store.list() }
+    expectStoreError("corrupt: create throws", .corruptStore) { _ = try store.create(name: "x", config: sampleCfg) }
+    expectStoreError("corrupt: update throws", .corruptStore) { try store.update(Profile(name: "x", config: sampleCfg)) }
+    expectStoreError("corrupt: delete throws", .corruptStore) { try store.delete(UUID()) }
+    check("corrupt: file bytes untouched", try Data(contentsOf: file) == garbage)
+    var thrown = ""
+    do { _ = try store.list() } catch { thrown = "\(error) \(String(reflecting: error))" }
+    check("errors carry no secrets", !thrown.isEmpty && !thrown.contains(sampleCfg.macAppSecret) && !thrown.contains("not json"))
+    try? FileManager.default.removeItem(at: dir.deletingLastPathComponent())
+} catch { check("corrupt: setup", false, "\(error)") }
+
+
+do {
+    let fm = FileManager.default
+    // Pre-existing loose dir and file get tightened.
+    let dir = tempDir()
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+    let file = dir.appendingPathComponent("profiles.json")
+    let store = ProfileStore(directory: dir)
+    _ = try store.create(name: "A", config: sampleCfg)
+    check("hardening: pre-existing 0755 dir tightened to 0700", mode(dir) == 0o700, "\(String(describing: mode(dir)))")
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+    _ = try store.list()
+    check("hardening: loose file tightened to 0600 on load", mode(file) == 0o600)
+
+    // Symlinked profiles.json refused.
+    let real = dir.appendingPathComponent("real.json")
+    try fm.moveItem(at: file, to: real)
+    try fm.createSymbolicLink(at: file, withDestinationURL: real)
+    expectStoreError("hardening: symlinked profiles.json refused", .io) { _ = try store.list() }
+    try fm.removeItem(at: file); try fm.moveItem(at: real, to: file)
+
+    // Stale temp files from a crash are removed on next save.
+    let stale = dir.appendingPathComponent(".profiles-stale.tmp")
+    fm.createFile(atPath: stale.path, contents: Data("x".utf8))
+    _ = try store.create(name: "B", config: sampleCfg)
+    check("hardening: stale temp removed on save", !fm.fileExists(atPath: stale.path))
+
+    // Duplicate ids / names in a hand-edited file are corrupt.
+    let p = Profile(name: "D", config: sampleCfg)
+    try JSONEncoder().encode([p, p]).write(to: file)
+    expectStoreError("hardening: duplicate ids treated as corrupt", .corruptStore) { _ = try store.list() }
+
+    // Line injection via config values.
+    var evil = sampleCfg; evil.hostname = "x\nhostname=evil"
+    let fresh = ProfileStore(directory: tempDir())
+    expectStoreError("config: newline in value rejected on create", .invalidConfig) { _ = try fresh.create(name: "E", config: evil) }
+    var empty = sampleCfg; empty.macAppSecret = ""
+    expectStoreError("config: empty value rejected on create", .invalidConfig) { _ = try fresh.create(name: "E", config: empty) }
+    try? fm.removeItem(at: dir.deletingLastPathComponent())
+} catch { check("hardening: setup", false, "\(error)") }
+
+do {
+    let p = Profile(name: "rt", config: sampleCfg)
+    let back = try JSONDecoder().decode(Profile.self, from: JSONEncoder().encode(p))
+    check("profile: JSON round-trip all fields", back == p)
+} catch { check("profile: JSON round-trip", false, "\(error)") }
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
