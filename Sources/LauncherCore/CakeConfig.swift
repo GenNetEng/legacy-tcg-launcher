@@ -13,7 +13,7 @@ public enum CakeConfigError: Error, Equatable, Sendable {
 /// Format: `key=value` lines separated by `\n`, no trailing newline.
 /// `serialize()` always emits keys in the canonical order, which matches the
 /// shipped file, so `parse` then `serialize` is byte-identical for it.
-public struct CakeConfig: Equatable, Sendable {
+public struct CakeConfig: Codable, Equatable, Sendable {
     public var hostname: String
     public var versionURL: String
     public var assetURL: String
