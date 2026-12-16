@@ -4,3 +4,4 @@ app-bundle/
 *.xcodeproj
 .DS_Store
 profiles.json
+dist/
