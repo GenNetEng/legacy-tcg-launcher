@@ -129,10 +129,52 @@ do {
     expectStoreError("corrupt: update throws", .corruptStore) { try store.update(Profile(name: "x", config: sampleCfg)) }
     expectStoreError("corrupt: delete throws", .corruptStore) { try store.delete(UUID()) }
     check("corrupt: file bytes untouched", try Data(contentsOf: file) == garbage)
-    let desc = "\(ProfileStoreError.corruptStore) \(ProfileStoreError.io) \(ProfileStoreError.duplicateName)"
-    check("errors carry no secrets", !desc.contains(sampleCfg.macAppSecret))
+    var thrown = ""
+    do { _ = try store.list() } catch { thrown = "\(error) \(String(reflecting: error))" }
+    check("errors carry no secrets", !thrown.isEmpty && !thrown.contains(sampleCfg.macAppSecret) && !thrown.contains("not json"))
     try? FileManager.default.removeItem(at: dir.deletingLastPathComponent())
 } catch { check("corrupt: setup", false, "\(error)") }
+
+
+do {
+    let fm = FileManager.default
+    // Pre-existing loose dir and file get tightened.
+    let dir = tempDir()
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+    let file = dir.appendingPathComponent("profiles.json")
+    let store = ProfileStore(directory: dir)
+    _ = try store.create(name: "A", config: sampleCfg)
+    check("hardening: pre-existing 0755 dir tightened to 0700", mode(dir) == 0o700, "\(String(describing: mode(dir)))")
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+    _ = try store.list()
+    check("hardening: loose file tightened to 0600 on load", mode(file) == 0o600)
+
+    // Symlinked profiles.json refused.
+    let real = dir.appendingPathComponent("real.json")
+    try fm.moveItem(at: file, to: real)
+    try fm.createSymbolicLink(at: file, withDestinationURL: real)
+    expectStoreError("hardening: symlinked profiles.json refused", .io) { _ = try store.list() }
+    try fm.removeItem(at: file); try fm.moveItem(at: real, to: file)
+
+    // Stale temp files from a crash are removed on next save.
+    let stale = dir.appendingPathComponent(".profiles-stale.tmp")
+    fm.createFile(atPath: stale.path, contents: Data("x".utf8))
+    _ = try store.create(name: "B", config: sampleCfg)
+    check("hardening: stale temp removed on save", !fm.fileExists(atPath: stale.path))
+
+    // Duplicate ids / names in a hand-edited file are corrupt.
+    let p = Profile(name: "D", config: sampleCfg)
+    try JSONEncoder().encode([p, p]).write(to: file)
+    expectStoreError("hardening: duplicate ids treated as corrupt", .corruptStore) { _ = try store.list() }
+
+    // Line injection via config values.
+    var evil = sampleCfg; evil.hostname = "x\nhostname=evil"
+    let fresh = ProfileStore(directory: tempDir())
+    expectStoreError("config: newline in value rejected on create", .invalidConfig) { _ = try fresh.create(name: "E", config: evil) }
+    var empty = sampleCfg; empty.macAppSecret = ""
+    expectStoreError("config: empty value rejected on create", .invalidConfig) { _ = try fresh.create(name: "E", config: empty) }
+    try? fm.removeItem(at: dir.deletingLastPathComponent())
+} catch { check("hardening: setup", false, "\(error)") }
 
 do {
     let p = Profile(name: "rt", config: sampleCfg)

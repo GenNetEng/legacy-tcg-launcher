@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Payload-free on purpose: profiles hold secrets, so errors never carry values.
 public enum ProfileStoreError: Error, Equatable, Sendable {
@@ -6,6 +7,7 @@ public enum ProfileStoreError: Error, Equatable, Sendable {
     case notFound(UUID)
     case duplicateName
     case emptyName
+    case invalidConfig
     case io
 }
 
@@ -28,6 +30,7 @@ public struct ProfileStore: Sendable {
     }
 
     public func create(name: String, config: CakeConfig) throws -> Profile {
+        try checkConfig(config)
         var all = try load()
         let profile = Profile(name: try validated(name, in: all, excluding: nil), config: config)
         all.append(profile)
@@ -36,6 +39,7 @@ public struct ProfileStore: Sendable {
     }
 
     public func update(_ profile: Profile) throws {
+        try checkConfig(profile.config)
         var all = try load()
         guard let index = all.firstIndex(where: { $0.id == profile.id }) else {
             throw ProfileStoreError.notFound(profile.id)
@@ -63,13 +67,46 @@ public struct ProfileStore: Sendable {
         return trimmed
     }
 
+    private func checkConfig(_ config: CakeConfig) throws {
+        do { try config.validate() } catch { throw ProfileStoreError.invalidConfig }
+    }
+
+    /// lstat without following symlinks.
+    private func lstatInfo(_ path: String) -> stat? {
+        var st = stat()
+        return lstat(path, &st) == 0 ? st : nil
+    }
+
     private func load() throws -> [Profile] {
+        guard let st = lstatInfo(fileURL.path) else { return [] }
+        // Symlink, device, etc.: refuse. Never read through a link.
+        guard (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else { throw ProfileStoreError.io }
+        if (st.st_mode & 0o777) != 0o600, chmod(fileURL.path, 0o600) != 0 { throw ProfileStoreError.io }
         let data: Data
-        do { data = try Data(contentsOf: fileURL) }
-        catch let e as CocoaError where e.code == .fileReadNoSuchFile || e.code == .fileNoSuchFile { return [] }
-        catch { throw ProfileStoreError.io }
-        do { return try JSONDecoder().decode([Profile].self, from: data) }
+        do { data = try Data(contentsOf: fileURL) } catch { throw ProfileStoreError.io }
+        let profiles: [Profile]
+        do { profiles = try JSONDecoder().decode([Profile].self, from: data) }
         catch { throw ProfileStoreError.corruptStore }
+        // Hand-edited duplicates or invalid configs: treat as corrupt, never guess.
+        var ids = Set<UUID>(), names = Set<String>()
+        for p in profiles {
+            guard ids.insert(p.id).inserted,
+                  names.insert(p.name.lowercased()).inserted,
+                  (try? p.config.validate()) != nil else { throw ProfileStoreError.corruptStore }
+        }
+        return profiles
+    }
+
+    private func prepareDirectory() throws {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+        } catch { throw ProfileStoreError.io }
+        // Pre-existing dir: must be a real dir we own; tighten to 0700.
+        guard let st = lstatInfo(directory.path), (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid(),
+              (st.st_mode & 0o777) == 0o700 || chmod(directory.path, 0o700) == 0
+        else { throw ProfileStoreError.io }
     }
 
     private func save(_ profiles: [Profile]) throws {
@@ -78,16 +115,31 @@ public struct ProfileStore: Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data: Data
         do { data = try encoder.encode(profiles) } catch { throw ProfileStoreError.io }
-        do {
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true,
-                                   attributes: [.posixPermissions: 0o700])
-        } catch { throw ProfileStoreError.io }
-        let temp = directory.appendingPathComponent(".profiles-\(UUID().uuidString).tmp")
-        guard fm.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-            throw ProfileStoreError.io
+        try prepareDirectory()
+        // Remove temp files left by a crash (they hold secrets).
+        for name in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] where name.hasPrefix(".profiles-") {
+            try? fm.removeItem(at: directory.appendingPathComponent(name))
         }
-        guard rename(temp.path, fileURL.path) == 0 else {
-            try? fm.removeItem(at: temp)
+        let temp = directory.appendingPathComponent(".profiles-\(UUID().uuidString).tmp").path
+        // 0600 at creation: no window where the secrets are readable by others.
+        let fd = open(temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw ProfileStoreError.io }
+        var ok = fchmod(fd, 0o600) == 0
+        if ok {
+            ok = data.withUnsafeBytes { buf in
+                var off = 0
+                while off < buf.count {
+                    let n = write(fd, buf.baseAddress! + off, buf.count - off)
+                    if n <= 0 { return false }
+                    off += n
+                }
+                return true
+            }
+        }
+        ok = ok && fsync(fd) == 0
+        ok = (close(fd) == 0) && ok
+        guard ok, rename(temp, fileURL.path) == 0 else {
+            unlink(temp)
             throw ProfileStoreError.io
         }
     }
