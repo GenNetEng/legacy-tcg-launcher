@@ -1,6 +1,6 @@
 # PTCGO Launcher POC — Plan (spec)
 
-> Medium-size plan. This is the spec. Not approved until Open Questions are resolved.
+> Medium-size plan. This is the spec. **Approved by owner 2026-12-16** with the recommendations below.
 
 ## 1. Goal
 
@@ -65,12 +65,16 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
 - Change: `build-app.sh` assembling `PTCGOLauncher.app` (Info.plist + binary, ad-hoc signed) for double-click use.
 - Acceptance: app launches from Finder. Tier: gated. Hard stops: shell script, build files.
 
-## 5. Open questions (spec not approved until resolved)
+## 5. Decisions (formerly open questions)
 
-1. **Test harness.** Neither XCTest nor Swift Testing is available without Xcode. Options: (a) **recommended** — a `CoreChecks` executable target with a ~30-line assert helper, run via `swift run CoreChecks`, zero dependencies; (b) install Xcode (large, new tool = hard stop). Plan assumes (a): "unit/integration tests" above are `CoreChecks` cases, red-then-green captured from its output.
-2. **State isolation scope** (decided after Task 0): cfg-only, or also per-profile app-support state. Recommend cfg-only first.
-3. **Bundle location.** Launcher edits the user's bundle in place (recommended, simplest). Alternative: copy into the launcher's own support dir (disk cost ~700MB).
-4. **Repo remote.** Create a private GitHub repo + milestone `POC — 0.1.0` + tracking issue? Recommend yes, private.
+1. **Test harness:** `CoreChecks` executable target, dependency-free, run via `swift run CoreChecks`. Red-then-green taken from its output.
+2. **State isolation:** cfg-only for the POC. Per-profile state swap only if Task 0 shows it is needed.
+3. **Bundle location:** edit in place. Path comes from a picker, default `/Applications/Pokemon Trading Card Game Online.app` (no accent in the name). Repo `app-bundle/` is a git-ignored test fixture only.
+4. **GitHub remote/milestone/issue:** pending owner answer.
+
+## 5a. Feasibility evidence (2026-12-16)
+
+From a shell session (not the launcher app), against the real install: in-place write, temp+mv atomic replace, and change-then-restore of `cake.cfg` all succeeded; SHA-1 identical after restore. **Not yet proven:** the launcher app itself may need macOS "App Management" permission (Privacy & Security) to modify another app's bundle. Task 3 must test this from the built app and, if blocked, surface a clear error with the Settings path.
 
 ## 6. Rollback / exit
 
