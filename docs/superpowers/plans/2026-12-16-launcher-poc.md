@@ -35,23 +35,31 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
 - Tier: gated (launches third-party GUI app, owner present). Hard stops: none.
 
 ### Task 0b — Docker test server (`test-server/`)
-- Change: `test-server/Dockerfile`, `test-server/entrypoint.sh`, `test-server/compose.yaml`, `test-server/README.md`. Image pins Spirit-PTCGO to commit `633f5e073b2a89a8c9b4357c59d3cb4a4f36b9be` (build arg), python 3.12-slim, `pip install -r requirements.txt`. Entrypoint mirrors upstream `run.sh` minus venv: generate cert if `server.crt` missing, run `setup_db.py` if `ptcgo_server.db` missing, then `python -m spirit.main`. Compose publishes `127.0.0.1:8000:8000` and `127.0.0.1:39389:39389` (loopback only, not LAN), sets `SPIRIT_PUBLIC_HOST=127.0.0.1`, runs as non-root, named volume for the generated bundle cache. Nothing is installed on the host beyond Docker.
+- Principle (owner decision): the container runs logic only. Card art and card data live on the host and are bind-mounted. Image stays small (target < 500 MB, expected ~250 MB: python slim + deps + ~70 MB of code/templates).
+- Change: `test-server/Dockerfile`, `entrypoint.sh`, `compose.yaml`, `fetch-assets.sh`, `README.md`.
+  - **Image** (`python:3.12-slim`, upstream pinned to commit `633f5e073b2a89a8c9b4357c59d3cb4a4f36b9be` via build arg): upstream code downloaded at build, then `rm -rf spirit/assets/cards` before the layer is committed, so card art never enters the image (1.83 GB of the 1.96 GB repo). `pip install -r requirements.txt`. Non-root user.
+  - **Host assets** (`fetch-assets.sh`): sparse, partial clone of the same pinned commit into `~/ptcgo-test-server/spirit-assets/` (`git clone --filter=blob:none --sparse`, `sparse-checkout set spirit/assets/cards spirit/game/scripts/cards`, checkout the SHA). Data only; nothing from it is executed on the host. Outside this repo (never committed).
+  - **Mounts** in `compose.yaml`: `spirit/assets/cards` read-only (card art); `spirit/game/scripts/cards` read-only (card data definitions: Python executed inside the container only; mounted so custom cards need no rebuild); named volume for `spirit/assets/generatedBundleCache` (server-generated bundles, writable); named volume for DB + cert. Loopback-only ports `127.0.0.1:8000`, `127.0.0.1:39389`; `SPIRIT_PUBLIC_HOST=127.0.0.1`. No other host mounts.
+  - **Entrypoint** mirrors upstream `run.sh` minus venv: cert if `server.crt` missing, `setup_db.py` if DB missing, `python -m spirit.main`.
 - Sketch (final text reviewed at build):
   ```dockerfile
   FROM python:3.12-slim
   ARG SPIRIT_COMMIT=633f5e073b2a89a8c9b4357c59d3cb4a4f36b9be
   RUN useradd -m spirit
   ADD https://github.com/Bratah123/Spirit-PTCGO/archive/${SPIRIT_COMMIT}.tar.gz /tmp/spirit.tgz
-  RUN mkdir /srv/spirit && tar -xzf /tmp/spirit.tgz -C /srv/spirit --strip-components=1 && rm /tmp/spirit.tgz \
+  RUN mkdir /srv/spirit \
+   && tar -xzf /tmp/spirit.tgz -C /srv/spirit --strip-components=1 \
+   && rm -rf /tmp/spirit.tgz /srv/spirit/spirit/assets/cards /srv/spirit/gallery /srv/spirit/.github \
    && pip install --no-cache-dir -r /srv/spirit/requirements.txt && chown -R spirit /srv/spirit
-  COPY entrypoint.sh /entrypoint.sh
-  USER spirit
-  WORKDIR /srv/spirit
-  ENV PYTHONPATH=/srv/spirit
-  ENTRYPOINT ["/entrypoint.sh"]
   ```
-- Acceptance check (layer: integration, manual): `docker compose up -d` healthy; `curl -i http://127.0.0.1:8000/patch/manifest.json` returns 200 JSON; `nc -z 127.0.0.1 39389` succeeds; ports not reachable on the LAN interface; `docker compose down -v` leaves nothing behind. Red: before build, curl refuses connection.
-- Tier: gated. Hard stops: new tool/service (Docker image of third-party code), Dockerfile, shell script, fetches a repo at build time (pinned to a commit; GitHub archive checksums are not guaranteed stable, so the commit SHA is the pin). Needs owner approval of the final files before first build/run. Security note: Spirit is third-party GPL code, runs in a container with no host mounts and loopback-only ports; read its `requirements.txt` pins (`>=` ranges, unpinned) — accepted for a throwaway test server.
+  (The `ADD` layer itself holds the full tarball; use a multi-stage build so only the stripped tree is copied into the final image.)
+- Acceptance checks (layer: integration, manual):
+  - `docker images` shows size < 500 MB, and `docker run --rm <image> ls spirit/assets/cards` is empty/absent (red-then-green: a naive build is ~2 GB).
+  - `docker compose up -d` healthy; `curl -i http://127.0.0.1:8000/patch/manifest.json` returns 200; `nc -z 127.0.0.1 39389` succeeds; ports not reachable on the LAN interface.
+  - Card art is served from the mount: a known card bundle is generated on first start; deleting the mount makes startup fail loudly (not silently serve nothing).
+  - `docker compose down -v` removes volumes; host assets dir untouched.
+- Tier: gated. Hard stops: new tool/service (third-party code in Docker), Dockerfile, shell scripts, build-time fetch and host `git clone` (data only, pinned SHA). Needs owner approval of the final files before first build or fetch. Host download is ~1.9 GB once.
+- Unverified until build: whether the server writes into `assets/cards` (if so the mount cannot be read-only); the exact DB path (`ptcgo_server.db` per `run.sh`); that `generatedBundleCache` is the only runtime-written asset dir.
 
 ### Task 1 — Package scaffold + `CakeConfig` parse/serialize
 - Change: SwiftPM package, `LauncherCore` library, `CakeConfig` struct (7 keys), `parse(_:)`, `serialize()`. Round-trip must reproduce the original file byte-for-byte (no trailing newline), preserve key order, reject missing/unknown-duplicate keys with typed errors. Validation accepts `http://` and `https://` URLs, IPv4 addresses, and explicit ports (Spirit example above is a golden test).
