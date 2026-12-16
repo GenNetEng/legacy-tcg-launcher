@@ -10,6 +10,14 @@ RUN mkdir /srv/spirit \
  && cd /srv/spirit \
  && rm -rf spirit/assets/cards gallery tests tools deploy .github sql README.md run.sh run.bat
 
+# Local patch: behind Docker NAT the client looks "private", so upstream hands back the
+# container-internal IP as the login reconnect endpoint. Always return PUBLIC_HOST instead.
+# The greps fail the build if upstream changes and the patch no longer applies.
+RUN f=/srv/spirit/spirit/packets/handlers/handshake.py \
+ && grep -q 'if ipaddress.ip_address(self.client.addr\[0\]).is_private:' "$f" \
+ && sed -i 's/if ipaddress.ip_address(self.client.addr\[0\]).is_private:/if False:  # patched: see Dockerfile/' "$f" \
+ && grep -q 'if False:  # patched' "$f"
+
 # ---- stage 2: build Python deps (UnityPy has no aarch64 wheel; needs a compiler) ----
 FROM python:3.12-slim AS deps
 RUN apt-get update \
