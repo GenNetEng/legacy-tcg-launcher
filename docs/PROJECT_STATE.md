@@ -1,4 +1,4 @@
-# Project State: PTCGO Launcher
+# Project State: GenNetEng's Legacy TCG Launcher
 
 Snapshot at POC 0.1.0 close (2026-12-16). Self-contained for readers without repo access.
 
