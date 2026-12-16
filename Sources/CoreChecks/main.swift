@@ -189,7 +189,7 @@ func makeFakeBundle(execs: Bool = true, cfg: String? = spirit) -> URL {
     let fm = FileManager.default
     try? fm.createDirectory(at: root.appendingPathComponent("Contents/Resources"), withIntermediateDirectories: true)
     try? fm.createDirectory(at: root.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
-    if execs { fm.createFile(atPath: root.appendingPathComponent("Contents/MacOS/game").path, contents: Data("x".utf8)) }
+    if execs { fm.createFile(atPath: root.appendingPathComponent("Contents/MacOS/game").path, contents: Data("x".utf8), attributes: [.posixPermissions: 0o755]) }
     if let cfg { fm.createFile(atPath: root.appendingPathComponent("Contents/Resources/cake.cfg").path, contents: Data(cfg.utf8)) }
     return root
 }
@@ -218,6 +218,18 @@ do {
     expectBundleError("bundle: symlinked cake.cfg rejected", linked, .configNotRegularFile)
     expectBundleError("bundle: empty MacOS rejected", makeFakeBundle(execs: false), .missingExecutable)
 
+    // symlinked Resources dir (review: lstat only checks last component)
+    let sl = makeFakeBundle(cfg: nil)
+    let outside = tempDir(); try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+    fm.createFile(atPath: outside.appendingPathComponent("cake.cfg").path, contents: Data(spirit.utf8))
+    try fm.removeItem(at: sl.appendingPathComponent("Contents/Resources"))
+    try fm.createSymbolicLink(atPath: sl.appendingPathComponent("Contents/Resources").path, withDestinationPath: outside.path)
+    expectBundleError("bundle: symlinked Resources dir rejected", sl, .configNotRegularFile)
+    // only dotfile / non-executable in MacOS
+    let dot = makeFakeBundle(execs: false)
+    fm.createFile(atPath: dot.appendingPathComponent("Contents/MacOS/.DS_Store").path, contents: Data("x".utf8))
+    expectBundleError("bundle: dotfile-only MacOS rejected", dot, .missingExecutable)
+
     let cfgB = try CakeConfig.parse(spirit.replacingOccurrences(of: "127.0.0.1", with: "glc.example"))
     let profile = Profile(name: "glc", config: cfgB)
 
@@ -236,6 +248,8 @@ do {
     check("writer: backup holds original", (try? String(contentsOf: orig, encoding: .utf8)) == spirit)
     check("writer: round-trip parse == profile.config", (try? CakeConfig.parse(String(contentsOf: r1.cfgURL, encoding: .utf8))) == cfgB)
 
+    var bst = stat(); lstat(orig.path, &bst)
+    check("writer: backup mode 0600", (bst.st_mode & 0o777) == 0o600)
     // second apply: backup not overwritten
     var cfgC = cfgB; cfgC.hostname = "other.example"
     try w1.apply(Profile(name: "c", config: cfgC))

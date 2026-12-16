@@ -26,12 +26,14 @@ public struct CfgWriter: Sendable {
 
         var info = stat()
         guard lstat(cfg, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw CfgWriterError.io }
-        let mode = info.st_mode & 0o7777
+        let mode = info.st_mode & 0o777
 
         try backupOnce(cfg, to: dir.appendingPathComponent("cake.cfg.orig").path, mode: mode)
 
         let temp = dir.appendingPathComponent(".cake-\(UUID().uuidString).tmp").path
         try writeNew(temp, data: data, mode: mode)
+        // Re-check just before the swap: the game may have started meanwhile.
+        guard !isGameRunning() else { unlink(temp); throw CfgWriterError.gameRunning }
         guard rename(temp, cfg) == 0 else {
             let code = errno
             unlink(temp)
@@ -40,7 +42,7 @@ public struct CfgWriter: Sendable {
     }
 
     private static func map(_ code: Int32) -> CfgWriterError {
-        (code == EACCES || code == EPERM || code == EROFS) ? .appManagementDenied : .io
+        (code == EACCES || code == EPERM) ? .appManagementDenied : .io
     }
 
     /// Creates `path` exclusively with `mode`, writes all of `data`, fsyncs.
@@ -53,6 +55,7 @@ public struct CfgWriter: Sendable {
                 var off = 0
                 while off < buf.count {
                     let n = write(fd, buf.baseAddress! + off, buf.count - off)
+                    if n < 0 && errno == EINTR { continue }
                     if n <= 0 { return false }
                     off += n
                 }
@@ -64,11 +67,15 @@ public struct CfgWriter: Sendable {
         guard ok else { unlink(path); throw CfgWriterError.io }
     }
 
+    /// Backup is written to a temp file, fsynced, then hard-linked into place, so a
+    /// crash can never leave a truncated `cake.cfg.orig`. Mode 0600 (holds secrets).
     private func backupOnce(_ source: String, to backup: String, mode: mode_t) throws {
         var existing = stat()
         if lstat(backup, &existing) == 0 { return }  // keep the first backup
         guard let original = FileManager.default.contents(atPath: source) else { throw CfgWriterError.io }
-        do { try writeNew(backup, data: original, mode: mode) }
-        catch CfgWriterError.io where lstat(backup, &existing) == 0 { return }  // lost a race: fine
+        let temp = bundle.cfgURL.deletingLastPathComponent().appendingPathComponent(".cake-bak-\(UUID().uuidString).tmp").path
+        try writeNew(temp, data: original, mode: 0o600)
+        defer { unlink(temp) }
+        if link(temp, backup) != 0 && errno != EEXIST { throw Self.map(errno) }
     }
 }
