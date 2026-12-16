@@ -10,5 +10,6 @@ let package = Package(
     targets: [
         .target(name: "LauncherCore"),
         .executableTarget(name: "CoreChecks", dependencies: ["LauncherCore"]),
+        .executableTarget(name: "PTCGOLauncher", dependencies: ["LauncherCore"]),
     ]
 )

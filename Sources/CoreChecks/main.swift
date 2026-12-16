@@ -303,6 +303,10 @@ final class FakeOpener: AppOpening, @unchecked Sendable {
     }
 }
 struct OpenerBoom: Error {}
+final class RunningFlag: @unchecked Sendable {
+    private let lock = NSLock(); private var v = false
+    var value: Bool { get { lock.lock(); defer { lock.unlock() }; return v } set { lock.lock(); v = newValue; lock.unlock() } }
+}
 
 do {
     var cfgL = sampleCfg; cfgL.hostname = "launch.example"
@@ -344,6 +348,150 @@ do {
     catch { if case .launchFailed = (error as? LaunchError) { check("launcher: opener throws -> launchFailed", true) } else { check("launcher: opener throws -> launchFailed", false, "\(error)") } }
     check("launcher: opener throws -> cfg stays written", (try? String(contentsOf: b4.cfgURL, encoding: .utf8)) == cfgL.serialize())
 } catch { check("launcher: setup", false, "\(error)") }
+
+// MARK: UI logic (Task 6)
+
+let uiCfg = try! CakeConfig.parse(spirit)
+
+// 1. validation
+do {
+    check("validation: valid -> no issues", ProfileValidation.issues(name: "A", config: uiCfg, otherNames: []).isEmpty)
+    var c = uiCfg; c.hostname = ""
+    check("validation: empty -> required", ProfileValidation.issues(name: "A", config: c, otherNames: [])[.hostname] == .required)
+    c = uiCfg; c.assetURL = "http://x/\n"
+    check("validation: newline -> singleLine", ProfileValidation.issues(name: "A", config: c, otherNames: [])[.assetURL] == .singleLine)
+    c = uiCfg; c.macAppSecret = "a\rb"
+    check("validation: CR -> singleLine", ProfileValidation.issues(name: "A", config: c, otherNames: [])[.macAppSecret] == .singleLine)
+    check("validation: blank name -> required", ProfileValidation.issues(name: "  ", config: uiCfg, otherNames: [])[.name] == .required)
+    check("validation: duplicate name (case-insens) -> duplicateName",
+          ProfileValidation.issues(name: "glc", config: uiCfg, otherNames: ["GLC"])[.name] == .duplicateName)
+    check("validation: '=' in secret is fine", { var d = uiCfg; d.iosAppSecret = "abc=="; return ProfileValidation.issues(name: "A", config: d, otherNames: []).isEmpty }())
+}
+
+// 2. play gate
+do {
+    let b = try BundleLocator.validate(makeFakeBundle())
+    let p = Profile(name: "A", config: uiCfg)
+    check("gate: all good -> nil", PlayGate.blocker(bundle: b, profile: p, gameRunning: false) == nil)
+    check("gate: no bundle", PlayGate.blocker(bundle: nil, profile: p, gameRunning: false) == .noBundle)
+    check("gate: no profile", PlayGate.blocker(bundle: b, profile: nil, gameRunning: false) == .noProfile)
+    var bad = p; bad.config.hostname = ""
+    check("gate: invalid profile", PlayGate.blocker(bundle: b, profile: bad, gameRunning: false) == .invalidProfile)
+    check("gate: game running", PlayGate.blocker(bundle: b, profile: p, gameRunning: true) == .gameRunning)
+} catch { check("gate: setup", false, "\(error)") }
+
+// 3/4. naming + selection helpers
+do {
+    check("ops: default name", ProfileOps.newName(existing: []) == "New profile")
+    check("ops: default name unique", ProfileOps.newName(existing: ["New profile", "new profile 2"]) == "New profile 3")
+    check("ops: duplicate name", ProfileOps.copyName(of: "GLC", existing: ["GLC"]) == "GLC copy")
+    check("ops: duplicate name unique", ProfileOps.copyName(of: "GLC", existing: ["GLC", "GLC copy"]) == "GLC copy 2")
+    let ids = [UUID(), UUID(), UUID()]
+    check("ops: delete middle -> same index", ProfileOps.selectionAfterDeleting(ids[1], from: ids) == ids[2])
+    check("ops: delete last -> previous", ProfileOps.selectionAfterDeleting(ids[2], from: ids) == ids[1])
+    check("ops: delete only -> nil", ProfileOps.selectionAfterDeleting(ids[0], from: [ids[0]]) == nil)
+}
+
+// 5. status mapping
+do {
+    check("status: appManagementDenied offers settings",
+          StatusMessages.launch(.applyFailed(.appManagementDenied)).offersAppManagementSettings)
+    check("status: appManagementDenied is error", StatusMessages.launch(.applyFailed(.appManagementDenied)).kind == .error)
+    check("status: gameRunning text", StatusMessages.launch(.applyFailed(.gameRunning)).text.contains("running"))
+    check("status: io text", StatusMessages.launch(.applyFailed(.io)).text.contains("cake.cfg"))
+    check("status: launchFailed carries detail", StatusMessages.launch(.launchFailed("boom 7")).text.contains("boom 7"))
+    check("status: invalidProfile names key", StatusMessages.launch(.invalidProfile(.emptyValue("hostname"))).text.contains("hostname"))
+    check("status: bundle notFound", StatusMessages.bundle(.notFound).text.contains("not found"))
+    check("status: bundle missingConfig", StatusMessages.bundle(.missingConfig).text.contains("cake.cfg"))
+    check("status: idle carries hint", StatusMessages.idle.text.contains("re-downloads"))
+}
+
+// 7. settings persistence
+do {
+    let d = tempDir()
+    let s = SettingsStore(directory: d)
+    check("settings: default path", s.bundleURL == BundleLocator.defaultURL)
+    try s.setBundleURL(URL(fileURLWithPath: "/tmp/Other.app"))
+    check("settings: path survives reload", SettingsStore(directory: d).bundleURL.path == "/tmp/Other.app")
+    try Data("{nope".utf8).write(to: d.appendingPathComponent("settings.json"))
+    check("settings: corrupt -> default", SettingsStore(directory: d).bundleURL == BundleLocator.defaultURL)
+} catch { check("settings: setup", false, "\(error)") }
+
+// model: store, edit, play, corrupt banner, bundle
+do {
+    let dir = tempDir()
+    let bundleURL = makeFakeBundle()
+    let opener = FakeOpener(cfgURL: bundleURL.appendingPathComponent("Contents/Resources/cake.cfg"))
+    let running = RunningFlag()
+    let m = await LauncherModel(directory: dir, opener: opener, isGameRunning: { _ in running.value })
+    await m.load()
+    await MainActor.run {
+        check("model: empty store -> no profiles", m.profiles.isEmpty && m.selectedID == nil && m.banner == nil)
+        m.setBundleURL(bundleURL)
+        check("model: valid bundle accepted", m.bundle != nil && m.bundleError == nil)
+        check("model: play blocked, no profile", m.playBlocker == .noProfile)
+        m.addProfile()
+        check("model: add selects unsaved draft", m.selectedID != nil && m.profiles.count == 1)
+        check("model: new draft invalid", !m.issues.isEmpty && m.playBlocker == .invalidProfile)
+        check("model: draft not persisted", ((try? ProfileStore(directory: dir).list()) ?? [Profile(name: "x", config: uiCfg)]).isEmpty)
+        let id = m.selectedID!
+        m.edit(id) { $0.name = "Spirit"; $0.config = uiCfg }
+        check("model: valid edit clears issues", m.issues.isEmpty)
+        let saved = (try? ProfileStore(directory: dir).list()) ?? []
+        check("model: valid draft persisted", saved.count == 1 && saved[0].name == "Spirit" && saved[0].config == uiCfg)
+        check("model: selection follows persisted id", m.selectedID == saved.first?.id && m.profiles.count == 1)
+        check("model: play enabled", m.playBlocker == nil)
+        m.duplicateSelected()
+        check("model: duplicate persisted + selected", m.profiles.count == 2 && m.selectedProfile?.name == "Spirit copy"
+              && ((try? ProfileStore(directory: dir).list().count) ?? 0) == 2)
+        m.edit(m.selectedID!) { $0.config.hostname = "" }
+        check("model: invalid edit reports issue", m.issues[.hostname] == .required)
+        check("model: invalid edit not persisted", ((try? ProfileStore(directory: dir).list().first { $0.name == "Spirit copy" }?.config.hostname) ?? "") == "127.0.0.1")
+        m.edit(m.selectedID!) { $0.config.hostname = "127.0.0.1"; $0.name = "Spirit" }
+        check("model: duplicate name flagged", m.issues[.name] == .duplicateName)
+        check("model: duplicate name blocks Play", m.playBlocker == .invalidProfile)
+        m.deleteSelected()
+        check("model: delete removes + reselects", m.profiles.count == 1 && m.selectedID == m.profiles.first?.id)
+    }
+    await m.play()
+    await MainActor.run {
+        check("model: play -> opener called once", opener.opened.count == 1)
+        check("model: play -> cfg written before open", opener.cfgAtOpen.first == uiCfg.serialize())
+        check("model: play -> lastApplied is the launched profile", m.lastAppliedID == m.selectedID && m.lastAppliedID != nil)
+        check("model: play -> info status", m.status.kind == .info && m.status.text.contains("Spirit"))
+    }
+    running.value = true
+    await MainActor.run {
+        m.refreshRunning()
+        check("model: running -> blocker gameRunning", m.playBlocker == .gameRunning && m.status.text.contains("running"))
+    }
+    await m.play()
+    await MainActor.run { check("model: play while running -> no second launch", opener.opened.count == 1) }
+    running.value = false
+    await MainActor.run {
+        m.refreshRunning()
+        check("model: running cleared -> playable", m.playBlocker == nil)
+        m.setBundleURL(URL(fileURLWithPath: "/nonexistent/Nope.app"))
+        check("model: bad bundle -> Play blocked + status", m.bundle == nil && m.bundleError == .notFound && m.playBlocker == .noBundle
+              && m.status.kind == .error)
+    }
+} catch { check("model: setup", false, "\(error)") }
+
+// 6. corrupt store
+do {
+    let dir = tempDir()
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let file = dir.appendingPathComponent("profiles.json")
+    try Data("{broken".utf8).write(to: file)
+    let m = await LauncherModel(directory: dir, opener: FakeOpener(cfgURL: file), isGameRunning: { _ in false })
+    await m.load()
+    await MainActor.run {
+        check("model: corrupt store -> banner", m.banner?.contains("unreadable") == true)
+        m.addProfile()
+        m.edit(m.selectedID ?? UUID()) { $0.name = "X"; $0.config = uiCfg }
+    }
+    check("model: corrupt store left untouched", (try? Data(contentsOf: file)) == Data("{broken".utf8))
+} catch { check("model: corrupt setup", false, "\(error)") }
 
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
