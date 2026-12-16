@@ -38,7 +38,7 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
 - Not tested: writing `cake.cfg` while the game is running; prefs plist isolation.
 - Outcome: **cfg-only is sufficient for the POC** (decision 2 stands). Per-profile state swap is optional, to avoid re-download time; not in POC scope.
 
-### Task 0b — Docker test server (`test-server/`)
+### Task 0b — Docker test server (`test-server/`) — DONE 2026-12-16
 - Principle (owner decision): the container runs logic only. Card art lives on the host and is bind-mounted. Card logic/data definitions (`spirit/game/scripts/cards`) stay in the image: the server likely needs them to run. Image holds only what the server needs to run: the `spirit/` package (code, card scripts, templates, seed data) plus pip deps. Build strips everything else: card art, `gallery/`, `tests/`, `tools/`, `re_tools/`, `deploy/`, `.github/`, docs. Target < 500 MB, expected ~250 MB. Anything stripped that turns out to be needed at startup is added back and noted in the PR.
 - Change: `test-server/Dockerfile`, `entrypoint.sh`, `compose.yaml`, `fetch-assets.sh`, `README.md`.
   - **Image** (`python:3.12-slim`, upstream pinned to commit `633f5e073b2a89a8c9b4357c59d3cb4a4f36b9be` via build arg): upstream code downloaded at build, then `rm -rf spirit/assets/cards` before the layer is committed, so card art never enters the image (1.83 GB of the 1.96 GB repo). `pip install -r requirements.txt`. Non-root user.
@@ -65,36 +65,36 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
 - Tier: gated. Hard stops: new tool/service (third-party code in Docker), Dockerfile, shell scripts, build-time fetch and host `git clone` (data only, pinned SHA). Needs owner approval of the final files before first build or fetch. Host download is ~1.8 GB once.
 - Unverified until build: whether the server writes into `assets/cards` (if so the mount cannot be read-only); the exact DB path (`ptcgo_server.db` per `run.sh`); that `generatedBundleCache` is the only runtime-written asset dir.
 
-### Task 1 — Package scaffold + `CakeConfig` parse/serialize
+### Task 1 — Package scaffold + `CakeConfig` parse/serialize — DONE 2026-12-16
 - Change: SwiftPM package, `LauncherCore` library, `CakeConfig` struct (7 keys), `parse(_:)`, `serialize()`. Round-trip must reproduce the original file byte-for-byte (no trailing newline), preserve key order, reject missing/unknown-duplicate keys with typed errors. Values are opaque (no URL/IP/port validation; deferred to the UI/Task 3, owner decision 2026-12-16). Keys serialize in canonical order, not input order (owner decision). Parse is strict: empty values, trailing newline and CRLF are rejected. Spirit example is a golden test.
 - Acceptance: `CoreChecks` round-trips the real `cake.cfg` and the Spirit local example byte-identical; fails on missing key; fails on malformed line. Layer: unit.
 - Tier: gated (new package manifest = build config). Hard stops: build files.
 
-### Task 2 — `Profile` + `ProfileStore`
+### Task 2 — `Profile` + `ProfileStore` — DONE 2026-12-16
 - Change: `Profile {id, name, config}`; JSON store at an injectable directory; create/update/delete/list; file mode 0600; atomic writes.
 - Acceptance: temp-dir tests: persist and reload; delete; 0600 perms; corrupt JSON gives typed error, original file untouched. Layer: integration (real filesystem).
 - Tier: 1. Hard stops: touches secrets storage (sensitive code) — gated review.
 
-### Task 3 — `BundleLocator` + `CfgWriter`
+### Task 3 — `BundleLocator` + `CfgWriter` — DONE 2026-12-16
 - Change: validate a chosen `.app`/bundle path (has `Contents/Resources/cake.cfg` and `Contents/MacOS/*`); `apply(profile)` writes cfg atomically after saving a one-time `cake.cfg.orig` backup; refuses while the game process is running.
 - Acceptance: temp fake bundle: write lands byte-exact; backup created once, not overwritten; invalid path rejected; running-process check injectable and tested both ways. Layer: integration.
 - Tier: 1. Hard stops: none.
 
-### Task 4 — `GameLauncher` (+ state handling per Task 0)
+### Task 4 — `GameLauncher` (+ state handling per Task 0) — DONE 2026-12-16
 - Change: launch the bundle via `NSWorkspace` (not direct exec: direct exec from an agent shell exited within seconds), detect running state. cfg-only, no state isolation (Task 0). The first launch after a switch re-downloads client data; show a hint in the UI.
 - Acceptance: launcher unit tests with injected process runner (correct executable, not launched when apply fails); real launch verified manually. Layer: integration + manual.
 - Tier: 1. Hard stops: none unless state swap deletes files (destructive: gated; move to a backup dir, never delete).
 
-### Task 5 — Layout approval (UI gate, no code)
+### Task 5 — Layout approval (UI gate, no code) — DONE 2026-12-16
 - Change: ASCII/HTML mockup: profile list sidebar, detail editor (7 fields, secrets masked w/ reveal), bundle-path picker, Play button, status line. Owner approves before Task 6.
 - Acceptance: owner approval recorded in the issue. Tier: gated.
 
-### Task 6 — SwiftUI app
+### Task 6 — SwiftUI app — DONE 2026-12-16
 - Change: app target using Tasks 2–4; add/edit/duplicate/delete profile, pick bundle, Play. Plain system controls, native macOS look.
 - Acceptance: screenshots reviewed by owner; manual checklist: create 2 profiles, Play each, confirm `cake.cfg` content and game connects; Play disabled with no bundle or while running. Layer: acceptance (manual + screenshots).
 - Tier: 1 (inside approved layout). Hard stops: none.
 
-### Task 7 — Local packaging
+### Task 7 — Local packaging — DONE 2026-12-16
 - Change: `build-app.sh` assembling `PTCGOLauncher.app` (Info.plist + binary, ad-hoc signed) for double-click use.
 - Acceptance: app launches from Finder. Tier: gated. Hard stops: shell script, build files.
 
