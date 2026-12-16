@@ -24,7 +24,7 @@ struct PTCGOLauncherApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("PTCGO Launcher") {
+        Window("PTCGO Launcher", id: "main") {
             ContentView(model: model)
                 .frame(minWidth: 640, minHeight: 440)
         }

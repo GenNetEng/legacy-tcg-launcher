@@ -37,7 +37,10 @@ public final class LauncherModel {
     public var selectedProfile: Profile? { profiles.first { $0.id == selectedID } }
 
     public var playBlocker: PlayBlocker? {
-        PlayGate.blocker(bundle: bundle, profile: selectedProfile, gameRunning: gameRunning)
+        let base = PlayGate.blocker(bundle: bundle, profile: selectedProfile, gameRunning: gameRunning)
+        // Name problems (blank/duplicate) also block Play: the in-memory profile differs from what is saved.
+        if base == nil || base == .gameRunning, !issues.isEmpty, bundle != nil, selectedProfile != nil { return .invalidProfile }
+        return base
     }
 
     // MARK: lifecycle
@@ -64,8 +67,9 @@ public final class LauncherModel {
 
     public func setBundleURL(_ url: URL) {
         bundleURL = url
-        try? settings.setBundleURL(url)
+        let saveFailed = (try? settings.setBundleURL(url)) == nil
         applyBundle()
+        if saveFailed { status = Status(text: "Couldn't save the bundle path (I/O error).", kind: .error) }
     }
 
     private func applyBundle() {
@@ -176,7 +180,7 @@ public final class LauncherModel {
                                     opener: opener)
         do {
             _ = try await launcher.play(profile)
-            lastAppliedID = selectedID
+            lastAppliedID = profile.id
             status = StatusMessages.launched(profile.name)
         } catch let e as LaunchError {
             status = StatusMessages.launch(e)

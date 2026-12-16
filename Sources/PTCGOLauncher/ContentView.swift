@@ -25,7 +25,10 @@ struct ContentView: View {
                 model.refreshRunning()
             }
         }
-        .onChange(of: model.selectedID) { revealed = [] }
+        .onChange(of: model.selectedID) { old, _ in
+            // Reset on user switch only; a draft's id remap after first save keeps the reveal state.
+            if let old, model.profiles.contains(where: { $0.id == old }) { revealed = [] }
+        }
         .confirmationDialog(
             "Delete “\(model.selectedProfile?.name ?? "")”?",
             isPresented: $confirmDelete, titleVisibility: .visible

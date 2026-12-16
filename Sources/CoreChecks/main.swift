@@ -447,8 +447,9 @@ do {
         m.edit(m.selectedID!) { $0.config.hostname = "" }
         check("model: invalid edit reports issue", m.issues[.hostname] == .required)
         check("model: invalid edit not persisted", ((try? ProfileStore(directory: dir).list().first { $0.name == "Spirit copy" }?.config.hostname) ?? "") == "127.0.0.1")
-        m.edit(m.selectedID!) { $0.name = "Spirit" }
+        m.edit(m.selectedID!) { $0.config.hostname = "127.0.0.1"; $0.name = "Spirit" }
         check("model: duplicate name flagged", m.issues[.name] == .duplicateName)
+        check("model: duplicate name blocks Play", m.playBlocker == .invalidProfile)
         m.deleteSelected()
         check("model: delete removes + reselects", m.profiles.count == 1 && m.selectedID == m.profiles.first?.id)
     }
@@ -456,6 +457,7 @@ do {
     await MainActor.run {
         check("model: play -> opener called once", opener.opened.count == 1)
         check("model: play -> cfg written before open", opener.cfgAtOpen.first == uiCfg.serialize())
+        check("model: play -> lastApplied is the launched profile", m.lastAppliedID == m.selectedID && m.lastAppliedID != nil)
         check("model: play -> info status", m.status.kind == .info && m.status.text.contains("Spirit"))
     }
     running.value = true
