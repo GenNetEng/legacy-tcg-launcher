@@ -47,8 +47,12 @@ public struct GameLauncher: Sendable {
         do { try writer.apply(profile) }
         catch let e as CfgWriterError { throw LaunchError.applyFailed(e) }
         catch let e as CakeConfigError { throw LaunchError.invalidProfile(e) }
+        catch { throw LaunchError.applyFailed(.io) }
         do { try await opener.open(bundle.root) }
-        catch { throw LaunchError.launchFailed(String(describing: type(of: error))) }
+        catch {
+            let ns = error as NSError
+            throw LaunchError.launchFailed("\(ns.domain) \(ns.code): \(ns.localizedDescription)")
+        }
         return LaunchResult(firstLaunchHint: true)
     }
 }
