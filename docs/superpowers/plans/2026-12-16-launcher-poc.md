@@ -66,7 +66,7 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
 - Unverified until build: whether the server writes into `assets/cards` (if so the mount cannot be read-only); the exact DB path (`ptcgo_server.db` per `run.sh`); that `generatedBundleCache` is the only runtime-written asset dir.
 
 ### Task 1 — Package scaffold + `CakeConfig` parse/serialize
-- Change: SwiftPM package, `LauncherCore` library, `CakeConfig` struct (7 keys), `parse(_:)`, `serialize()`. Round-trip must reproduce the original file byte-for-byte (no trailing newline), preserve key order, reject missing/unknown-duplicate keys with typed errors. Validation accepts `http://` and `https://` URLs, IPv4 addresses, and explicit ports (Spirit example above is a golden test).
+- Change: SwiftPM package, `LauncherCore` library, `CakeConfig` struct (7 keys), `parse(_:)`, `serialize()`. Round-trip must reproduce the original file byte-for-byte (no trailing newline), preserve key order, reject missing/unknown-duplicate keys with typed errors. Values are opaque (no URL/IP/port validation; deferred to the UI/Task 3, owner decision 2026-12-16). Keys serialize in canonical order, not input order (owner decision). Parse is strict: empty values, trailing newline and CRLF are rejected. Spirit example is a golden test.
 - Acceptance: `CoreChecks` round-trips the real `cake.cfg` and the Spirit local example byte-identical; fails on missing key; fails on malformed line. Layer: unit.
 - Tier: gated (new package manifest = build config). Hard stops: build files.
 
