@@ -24,7 +24,7 @@ struct PTCGOLauncherApp: App {
     }
 
     var body: some Scene {
-        Window("PTCGO Launcher", id: "main") {
+        Window("GenNetEng's Legacy TCG Launcher", id: "main") {
             ContentView(model: model)
                 .frame(minWidth: 640, minHeight: 440)
         }
