@@ -35,7 +35,7 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
 - Tier: gated (launches third-party GUI app, owner present). Hard stops: none.
 
 ### Task 0b — Docker test server (`test-server/`)
-- Principle (owner decision): the container runs logic only. Card art lives on the host and is bind-mounted. Card logic/data definitions (`spirit/game/scripts/cards`) stay in the image: the server likely needs them to run. Image stays small (target < 500 MB, expected ~250 MB: python slim + deps + ~70 MB of code/templates).
+- Principle (owner decision): the container runs logic only. Card art lives on the host and is bind-mounted. Card logic/data definitions (`spirit/game/scripts/cards`) stay in the image: the server likely needs them to run. Image holds only what the server needs to run: the `spirit/` package (code, card scripts, templates, seed data) plus pip deps. Build strips everything else: card art, `gallery/`, `tests/`, `tools/`, `re_tools/`, `deploy/`, `.github/`, docs. Target < 500 MB, expected ~250 MB. Anything stripped that turns out to be needed at startup is added back and noted in the PR.
 - Change: `test-server/Dockerfile`, `entrypoint.sh`, `compose.yaml`, `fetch-assets.sh`, `README.md`.
   - **Image** (`python:3.12-slim`, upstream pinned to commit `633f5e073b2a89a8c9b4357c59d3cb4a4f36b9be` via build arg): upstream code downloaded at build, then `rm -rf spirit/assets/cards` before the layer is committed, so card art never enters the image (1.83 GB of the 1.96 GB repo). `pip install -r requirements.txt`. Non-root user.
   - **Host assets** (`fetch-assets.sh`): sparse, partial clone of the same pinned commit into `~/ptcgo-test-server/spirit-assets/` (`git clone --filter=blob:none --sparse`, `sparse-checkout set spirit/assets/cards`, checkout the SHA). Data only; nothing from it is executed on the host. Outside this repo (never committed).
@@ -49,7 +49,7 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
   ADD https://github.com/Bratah123/Spirit-PTCGO/archive/${SPIRIT_COMMIT}.tar.gz /tmp/spirit.tgz
   RUN mkdir /srv/spirit \
    && tar -xzf /tmp/spirit.tgz -C /srv/spirit --strip-components=1 \
-   && rm -rf /tmp/spirit.tgz /srv/spirit/spirit/assets/cards /srv/spirit/gallery /srv/spirit/.github \
+   && rm -rf /tmp/spirit.tgz /srv/spirit/spirit/assets/cards /srv/spirit/gallery /srv/spirit/tests /srv/spirit/tools /srv/spirit/re_tools /srv/spirit/deploy /srv/spirit/.github \
    && pip install --no-cache-dir -r /srv/spirit/requirements.txt && chown -R spirit /srv/spirit
   ```
   (The `ADD` layer itself holds the full tarball; use a multi-stage build so only the stripped tree is copied into the final image.)
