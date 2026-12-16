@@ -182,5 +182,91 @@ do {
     check("profile: JSON round-trip all fields", back == p)
 } catch { check("profile: JSON round-trip", false, "\(error)") }
 
+// MARK: BundleLocator + CfgWriter
+
+func makeFakeBundle(execs: Bool = true, cfg: String? = spirit) -> URL {
+    let root = tempDir().appendingPathComponent("Fake.app")
+    let fm = FileManager.default
+    try? fm.createDirectory(at: root.appendingPathComponent("Contents/Resources"), withIntermediateDirectories: true)
+    try? fm.createDirectory(at: root.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+    if execs { fm.createFile(atPath: root.appendingPathComponent("Contents/MacOS/game").path, contents: Data("x".utf8)) }
+    if let cfg { fm.createFile(atPath: root.appendingPathComponent("Contents/Resources/cake.cfg").path, contents: Data(cfg.utf8)) }
+    return root
+}
+func expectBundleError(_ name: String, _ url: URL, _ expected: BundleError) {
+    do { _ = try BundleLocator.validate(url); check(name, false, "no error thrown") }
+    catch let e as BundleError { check(name, e == expected, "got \(e)") }
+    catch { check(name, false, "wrong error type \(error)") }
+}
+func expectWriterError(_ name: String, _ expected: CfgWriterError, _ body: () throws -> Void) {
+    do { try body(); check(name, false, "no error thrown") }
+    catch let e as CfgWriterError { check(name, e == expected, "got \(e)") }
+    catch { check(name, false, "wrong error type \(error)") }
+}
+
+do {
+    let fm = FileManager.default
+    let good = makeFakeBundle()
+    let bundle = try BundleLocator.validate(good)
+    check("bundle: valid fake accepted", bundle.cfgURL.path.hasSuffix("Contents/Resources/cake.cfg"))
+    expectBundleError("bundle: missing path rejected", good.appendingPathComponent("nope"), .notFound)
+    let file = tempDir().appendingPathComponent("f"); try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true); fm.createFile(atPath: file.path, contents: Data())
+    expectBundleError("bundle: regular file rejected", file, .notADirectory)
+    expectBundleError("bundle: no cake.cfg rejected", makeFakeBundle(cfg: nil), .missingConfig)
+    let linked = makeFakeBundle(cfg: nil)
+    try fm.createSymbolicLink(atPath: linked.appendingPathComponent("Contents/Resources/cake.cfg").path, withDestinationPath: "/etc/hosts")
+    expectBundleError("bundle: symlinked cake.cfg rejected", linked, .configNotRegularFile)
+    expectBundleError("bundle: empty MacOS rejected", makeFakeBundle(execs: false), .missingExecutable)
+
+    let cfgB = try CakeConfig.parse(spirit.replacingOccurrences(of: "127.0.0.1", with: "glc.example"))
+    let profile = Profile(name: "glc", config: cfgB)
+
+    // running = true refuses, leaves everything untouched
+    let r1 = try BundleLocator.validate(makeFakeBundle())
+    expectWriterError("writer: running game refused", .gameRunning) { try CfgWriter(bundle: r1, isGameRunning: { true }).apply(profile) }
+    let r1dir = r1.cfgURL.deletingLastPathComponent()
+    check("writer: refused leaves cfg + no backup", try String(contentsOf: r1.cfgURL, encoding: .utf8) == spirit
+        && !fm.fileExists(atPath: r1dir.appendingPathComponent("cake.cfg.orig").path))
+
+    // running = false: write lands byte-exact, backup holds original
+    let w1 = CfgWriter(bundle: r1, isGameRunning: { false })
+    try w1.apply(profile)
+    check("writer: write byte-exact", try Data(contentsOf: r1.cfgURL) == Data(cfgB.serialize().utf8))
+    let orig = r1dir.appendingPathComponent("cake.cfg.orig")
+    check("writer: backup holds original", (try? String(contentsOf: orig, encoding: .utf8)) == spirit)
+    check("writer: round-trip parse == profile.config", (try? CakeConfig.parse(String(contentsOf: r1.cfgURL, encoding: .utf8))) == cfgB)
+
+    // second apply: backup not overwritten
+    var cfgC = cfgB; cfgC.hostname = "other.example"
+    try w1.apply(Profile(name: "c", config: cfgC))
+    check("writer: backup not overwritten", (try? String(contentsOf: orig, encoding: .utf8)) == spirit)
+    check("writer: no temp left on success", ((try? fm.contentsOfDirectory(atPath: r1dir.path)) ?? ["x.tmp"]).allSatisfy { !$0.hasSuffix(".tmp") })
+
+    // invalid config: nothing written, no backup
+    let r2 = try BundleLocator.validate(makeFakeBundle())
+    var bad = cfgB; bad.hostname = "x\nhostname=evil"
+    do { try CfgWriter(bundle: r2, isGameRunning: { false }).apply(Profile(name: "bad", config: bad)); check("writer: invalid config rejected", false, "no error") }
+    catch { check("writer: invalid config rejected", error is CakeConfigError, "\(error)") }
+    let r2dir = r2.cfgURL.deletingLastPathComponent()
+    check("writer: invalid config leaves cfg, no backup, no temp",
+          (try? String(contentsOf: r2.cfgURL, encoding: .utf8)) == spirit
+          && ((try? fm.contentsOfDirectory(atPath: r2dir.path))?.sorted() ?? []) == ["cake.cfg"])
+
+    // mode preserved
+    let r3 = try BundleLocator.validate(makeFakeBundle())
+    chmod(r3.cfgURL.path, 0o640)
+    try CfgWriter(bundle: r3, isGameRunning: { false }).apply(profile)
+    let mode = (try fm.attributesOfItem(atPath: r3.cfgURL.path)[.posixPermissions] as? NSNumber)?.intValue
+    check("writer: file mode preserved", mode == 0o640, "mode \(String(describing: mode))")
+
+    // permission denied maps to appManagementDenied
+    let r4 = try BundleLocator.validate(makeFakeBundle())
+    let r4dir = r4.cfgURL.deletingLastPathComponent()
+    chmod(r4dir.path, 0o555)
+    expectWriterError("writer: permission denied mapped", .appManagementDenied) { try CfgWriter(bundle: r4, isGameRunning: { false }).apply(profile) }
+    chmod(r4dir.path, 0o755)
+    check("writer: denied leaves cfg untouched", (try? String(contentsOf: r4.cfgURL, encoding: .utf8)) == spirit)
+} catch { check("bundle/writer: setup", false, "\(error)") }
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
