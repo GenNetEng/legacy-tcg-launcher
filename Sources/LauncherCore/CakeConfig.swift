@@ -43,9 +43,14 @@ public struct CakeConfig: Equatable, Sendable {
 
     public static func parse(_ text: String) throws -> CakeConfig {
         var values: [String: String] = [:]
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        // Split on unicode scalars: Swift treats "\r\n" as one Character, so a
+        // Character split would not break CRLF text.
+        let lines = text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
         for (index, rawLine) in lines.enumerated() {
-            let line = String(rawLine)
+            let line = String(String.UnicodeScalarView(rawLine))
+            guard !line.unicodeScalars.contains("\r") else {
+                throw CakeConfigError.malformedLine(number: index + 1, text: line)
+            }
             guard let eq = line.firstIndex(of: "="), eq != line.startIndex else {
                 throw CakeConfigError.malformedLine(number: index + 1, text: line)
             }
