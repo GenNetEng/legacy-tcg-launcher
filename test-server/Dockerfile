@@ -14,9 +14,11 @@ RUN mkdir /srv/spirit \
 # container-internal IP as the login reconnect endpoint. Always return PUBLIC_HOST instead.
 # The greps fail the build if upstream changes and the patch no longer applies.
 RUN f=/srv/spirit/spirit/packets/handlers/handshake.py \
- && grep -q 'if ipaddress.ip_address(self.client.addr\[0\]).is_private:' "$f" \
- && sed -i 's/if ipaddress.ip_address(self.client.addr\[0\]).is_private:/if False:  # patched: see Dockerfile/' "$f" \
- && grep -q 'if False:  # patched' "$f"
+ && pat='if ipaddress.ip_address(self.client.addr\[0\]).is_private:' \
+ && [ "$(grep -c "$pat" "$f")" -eq 1 ] \
+ && sed -i "s/$pat/if False:  # patched: see Dockerfile/" "$f" \
+ && [ "$(grep -c 'if False:  # patched' "$f")" -eq 1 ] \
+ && python -m py_compile "$f"
 
 # ---- stage 2: build Python deps (UnityPy has no aarch64 wheel; needs a compiler) ----
 FROM python:3.12-slim AS deps

@@ -6,6 +6,10 @@ services:
       context: .
     image: ptcgo-test-server:local
     restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "127.0.0.1:8000:8000"
       - "127.0.0.1:39389:39389"

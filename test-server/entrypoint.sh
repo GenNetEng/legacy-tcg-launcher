@@ -9,14 +9,20 @@ for f in server.crt server.key ptcgo_server.db; do
     ln -sf "$STATE/$f" "/srv/spirit/$f"
 done
 
-if [ ! -f "$STATE/server.crt" ]; then
+# Regenerate the pair if either half is missing (partial earlier run).
+if [ ! -f "$STATE/server.crt" ] || [ ! -f "$STATE/server.key" ]; then
     echo "[setup] Generating self-signed TLS certificate..."
+    rm -f "$STATE/server.crt" "$STATE/server.key"
     (cd "$STATE" && python /srv/spirit/spirit/network/generate_cert.py)
 fi
 
-if [ ! -f "$STATE/ptcgo_server.db" ]; then
+# DB setup writes to the symlinked path; a marker file is written only after success,
+# so a half-finished setup is wiped and redone on the next start.
+if [ ! -f "$STATE/.db-initialized" ]; then
     echo "[setup] Initializing database (test account: brandon / password)..."
+    rm -f "$STATE/ptcgo_server.db"
     python spirit/database/setup_db.py
+    touch "$STATE/.db-initialized"
 fi
 
 echo "[run] Starting SpiritPTCGO..."
