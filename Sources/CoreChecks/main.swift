@@ -282,5 +282,68 @@ do {
     check("writer: denied leaves cfg untouched", (try? String(contentsOf: r4.cfgURL, encoding: .utf8)) == spirit)
 } catch { check("bundle/writer: setup", false, "\(error)") }
 
+// MARK: GameLauncher
+
+final class FakeOpener: AppOpening, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _opened: [URL] = []
+    private var _cfgAtOpen: [String?] = []
+    let cfgURL: URL
+    let failWith: Error?
+    init(cfgURL: URL, failWith: Error? = nil) { self.cfgURL = cfgURL; self.failWith = failWith }
+    var opened: [URL] { lock.lock(); defer { lock.unlock() }; return _opened }
+    var cfgAtOpen: [String?] { lock.lock(); defer { lock.unlock() }; return _cfgAtOpen }
+    private func record(_ url: URL) {
+        lock.lock(); defer { lock.unlock() }
+        _opened.append(url); _cfgAtOpen.append(try? String(contentsOf: cfgURL, encoding: .utf8))
+    }
+    func open(_ bundleURL: URL) async throws {
+        record(bundleURL)
+        if let failWith { throw failWith }
+    }
+}
+struct OpenerBoom: Error {}
+
+do {
+    var cfgL = sampleCfg; cfgL.hostname = "launch.example"
+    let prof = Profile(name: "l", config: cfgL)
+
+    // success: cfg written before open, opener called once with bundle root
+    let b1 = try BundleLocator.validate(makeFakeBundle())
+    let f1 = FakeOpener(cfgURL: b1.cfgURL)
+    let g1 = GameLauncher(bundle: b1, writer: CfgWriter(bundle: b1, isGameRunning: { false }), opener: f1)
+    let res = try await g1.play(prof)
+    check("launcher: opener called once with bundle root", f1.opened == [b1.root], "\(f1.opened)")
+    check("launcher: cfg byte-exact after play", (try? String(contentsOf: b1.cfgURL, encoding: .utf8)) == cfgL.serialize())
+    check("launcher: cfg written before open", f1.cfgAtOpen == [cfgL.serialize()], "\(f1.cfgAtOpen)")
+    check("launcher: firstLaunchHint true", res.firstLaunchHint)
+
+    // game running: not launched
+    let b2 = try BundleLocator.validate(makeFakeBundle())
+    let f2 = FakeOpener(cfgURL: b2.cfgURL)
+    let g2 = GameLauncher(bundle: b2, writer: CfgWriter(bundle: b2, isGameRunning: { true }), opener: f2)
+    do { _ = try await g2.play(prof); check("launcher: running -> applyFailed(.gameRunning)", false, "no error") }
+    catch { check("launcher: running -> applyFailed(.gameRunning)", (error as? LaunchError) == .applyFailed(.gameRunning), "\(error)") }
+    check("launcher: running -> opener not called", f2.opened.isEmpty)
+
+    // invalid config: not launched
+    let b3 = try BundleLocator.validate(makeFakeBundle())
+    let f3 = FakeOpener(cfgURL: b3.cfgURL)
+    let g3 = GameLauncher(bundle: b3, writer: CfgWriter(bundle: b3, isGameRunning: { false }), opener: f3)
+    var badL = cfgL; badL.hostname = "x\nhostname=evil"
+    do { _ = try await g3.play(Profile(name: "bad", config: badL)); check("launcher: invalid config -> error", false, "no error") }
+    catch { check("launcher: invalid config -> error", error is LaunchError, "\(error)") }
+    check("launcher: invalid config -> opener not called", f3.opened.isEmpty)
+    check("launcher: invalid config -> cfg untouched", (try? String(contentsOf: b3.cfgURL, encoding: .utf8)) == spirit)
+
+    // opener throws: launchFailed, cfg stays written
+    let b4 = try BundleLocator.validate(makeFakeBundle())
+    let f4 = FakeOpener(cfgURL: b4.cfgURL, failWith: OpenerBoom())
+    let g4 = GameLauncher(bundle: b4, writer: CfgWriter(bundle: b4, isGameRunning: { false }), opener: f4)
+    do { _ = try await g4.play(prof); check("launcher: opener throws -> launchFailed", false, "no error") }
+    catch { if case .launchFailed = (error as? LaunchError) { check("launcher: opener throws -> launchFailed", true) } else { check("launcher: opener throws -> launchFailed", false, "\(error)") } }
+    check("launcher: opener throws -> cfg stays written", (try? String(contentsOf: b4.cfgURL, encoding: .utf8)) == cfgL.serialize())
+} catch { check("launcher: setup", false, "\(error)") }
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
