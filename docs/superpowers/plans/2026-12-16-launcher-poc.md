@@ -28,11 +28,15 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
 
 ## 4. Plan items
 
-### Task 0 — Runtime spike (manual, no code)
-- Done 2026-12-16 (see issue #1): cfg is read at startup (dummy host appeared in `Player.log`; restore exact). Game process not observable from agent shell.
-- Remaining: with Task 0b server running, switch real A→B (GLC ⇄ local Spirit). Questions: does the Mac client connect and log in to Spirit; do shared files in `~/Library/Application Support/unity.…Online/` (`AttributeDB.db`, `bundleCache`, `cachedMessages`) bleed between servers; what happens if `cake.cfg` changes while the game runs.
-- Acceptance check (manual checklist, layer: acceptance): findings in issue #1 answering the questions above. Outcome decides Task 4 scope.
-- Tier: gated (launches third-party GUI app, owner present). Hard stops: none.
+### Task 0 — Runtime spike (manual, no code) — DONE 2026-12-16
+- Results (details on issue #1):
+  - cfg is read at startup only: CONFIRMED (dummy host appeared in `Player.log`; restore exact).
+  - Real switch GLC → Spirit (Docker) → GLC: login and lobby work on both; GLC account intact afterward.
+  - Shared client state is rewritten on switch (`AttributeDB.db` 6,590,464 B → 1,863,680 B on Spirit, back to 6,590,464 B on GLC within ~1 minute of relaunch, `LocalizationDB-UTF16.db` and `bundleCache/` also change), but the client **self-heals by re-downloading** it for the active server. Per-server manifest/version files are keyed by host and coexist. Byte-identity of the restored GLC file not proven (no backup taken).
+  - Docker Spirit needs the handshake patch (PR #4) or login times out.
+  - Benign client `NullReferenceException` in `LoginLocaleSelector` on every launch, every server.
+- Not tested: writing `cake.cfg` while the game is running; prefs plist isolation.
+- Outcome: **cfg-only is sufficient for the POC** (decision 2 stands). Per-profile state swap is optional, to avoid re-download time; not in POC scope.
 
 ### Task 0b — Docker test server (`test-server/`)
 - Principle (owner decision): the container runs logic only. Card art lives on the host and is bind-mounted. Card logic/data definitions (`spirit/game/scripts/cards`) stay in the image: the server likely needs them to run. Image holds only what the server needs to run: the `spirit/` package (code, card scripts, templates, seed data) plus pip deps. Build strips everything else: card art, `gallery/`, `tests/`, `tools/`, `re_tools/`, `deploy/`, `.github/`, docs. Target < 500 MB, expected ~250 MB. Anything stripped that turns out to be needed at startup is added back and noted in the PR.
@@ -77,7 +81,7 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
 - Tier: 1. Hard stops: none.
 
 ### Task 4 — `GameLauncher` (+ state handling per Task 0)
-- Change: launch the bundle binary via `NSWorkspace`/`Process`, detect running state. Scope of state-isolation (clear caches / swap per-profile state dirs) set by Task 0 findings; default is cfg-only.
+- Change: launch the bundle via `NSWorkspace` (not direct exec: direct exec from an agent shell exited within seconds), detect running state. cfg-only, no state isolation (Task 0). The first launch after a switch re-downloads client data; show a hint in the UI.
 - Acceptance: launcher unit tests with injected process runner (correct executable, not launched when apply fails); real launch verified manually. Layer: integration + manual.
 - Tier: 1. Hard stops: none unless state swap deletes files (destructive: gated; move to a backup dir, never delete).
 
@@ -97,7 +101,7 @@ A native macOS SwiftUI app that stores named server profiles (the 7 `cake.cfg` k
 ## 5. Decisions (formerly open questions)
 
 1. **Test harness:** `CoreChecks` executable target, dependency-free, run via `swift run CoreChecks`. Red-then-green taken from its output.
-2. **State isolation:** cfg-only for the POC. Per-profile state swap only if Task 0 shows it is needed.
+2. **State isolation:** cfg-only for the POC. Task 0 showed the client re-downloads shared state per server, so swap is a possible later speed-up, not required.
 3. **Bundle location:** edit in place. Path comes from a picker, default `/Applications/Pokemon Trading Card Game Online.app` (no accent in the name). Repo `app-bundle/` is a git-ignored test fixture only.
 4. **GitHub remote/milestone/issue:** done (private repo, milestone, issue #1).
 5. **Test server:** Spirit-PTCGO in Docker (Task 0b), verification target only; not part of the launcher.
