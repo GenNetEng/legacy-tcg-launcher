@@ -1,0 +1,36 @@
+# Local-only PTCGO test server. Ports bind to loopback, never the LAN.
+# Card art is the only host bind mount; run ./fetch-assets.sh first.
+services:
+  spirit:
+    build:
+      context: .
+    image: ptcgo-test-server:local
+    restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:39389:39389"
+    environment:
+      SPIRIT_PUBLIC_HOST: "127.0.0.1"
+    volumes:
+      - type: bind
+        source: ${SPIRIT_ASSETS_DIR:-${HOME}/ptcgo-test-server/spirit-assets}/spirit/assets/cards
+        target: /srv/spirit/spirit/assets/cards
+        read_only: true
+        bind:
+          create_host_path: false
+      - spirit-state:/srv/spirit-state
+      - spirit-cache:/srv/spirit-cache
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 300s
+      retries: 5
+
+volumes:
+  spirit-state:
+  spirit-cache:
