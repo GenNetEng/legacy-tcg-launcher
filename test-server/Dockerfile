@@ -8,19 +8,29 @@ ADD https://github.com/Bratah123/Spirit-PTCGO/archive/${SPIRIT_COMMIT}.tar.gz /t
 RUN mkdir /srv/spirit \
  && tar -xzf /tmp/spirit.tgz -C /srv/spirit --strip-components=1 \
  && cd /srv/spirit \
- && rm -rf spirit/assets/cards gallery tests tools re_tools deploy .github sql README.md run.sh run.bat
+ && rm -rf spirit/assets/cards gallery tests tools deploy .github sql README.md run.sh run.bat
 
-# ---- stage 2: runtime ----
+# ---- stage 2: build Python deps (UnityPy has no aarch64 wheel; needs a compiler) ----
+FROM python:3.12-slim AS deps
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends g++ gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=src /srv/spirit/requirements.txt /requirements.txt
+RUN python -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir -r /requirements.txt
+
+# ---- stage 3: runtime (no compiler) ----
 FROM python:3.12-slim
 RUN useradd --create-home --shell /usr/sbin/nologin spirit \
  && mkdir -p /srv/spirit-state /srv/spirit-cache /srv/spirit/spirit/assets/cards \
- && chown spirit:spirit /srv/spirit-state /srv/spirit-cache
+ && chown spirit:spirit /srv/spirit /srv/spirit-state /srv/spirit-cache
+COPY --from=deps /opt/venv /opt/venv
 COPY --from=src --chown=spirit:spirit /srv/spirit /srv/spirit
-RUN pip install --no-cache-dir -r /srv/spirit/requirements.txt
 COPY --chmod=0755 entrypoint.sh /entrypoint.sh
 USER spirit
 WORKDIR /srv/spirit
-ENV PYTHONPATH=/srv/spirit \
+ENV PATH=/opt/venv/bin:$PATH \
+    PYTHONPATH=/srv/spirit \
     SPIRIT_BUNDLE_DISK_CACHE_DIR=/srv/spirit-cache
 EXPOSE 8000 39389
 ENTRYPOINT ["/entrypoint.sh"]
