@@ -83,7 +83,11 @@ public struct ServerProbe: Sendable, ServerProbing {
         switch response.statusCode {
         case 503: state = .starting
         case 200:
-            state = Self.isReady(response.body) ? (open ? .online : .partial) : .starting
+            switch Self.readyFlag(response.body) {
+            case true?: state = open ? .online : .partial
+            case false?: state = .starting
+            case nil: return ServerStatus(state: .offline, reason: "health unrecognized")
+            }
         case 404: state = open ? .online : .partial
         default: return ServerStatus(state: .offline, reason: "health HTTP \(response.statusCode)")
         }
@@ -131,7 +135,8 @@ public struct ServerProbe: Sendable, ServerProbing {
         do {
             let r = try await transport.get(url, timeout: Self.timeout, maxBytes: Self.maxBytes)
             if r.body.count > Self.maxBytes { return .failure("response too large") }
-            if r.finalURL.host?.lowercased() != url.host?.lowercased() || r.finalURL.port != url.port {
+            if r.finalURL.scheme?.lowercased() != url.scheme?.lowercased()
+                || r.finalURL.host?.lowercased() != url.host?.lowercased() || r.finalURL.port != url.port {
                 return .failure("redirected to another host")
             }
             return .success(r)
@@ -140,11 +145,10 @@ public struct ServerProbe: Sendable, ServerProbing {
         }
     }
 
-    /// 200 with `"ready": false` is starting; anything else (true, missing, non-JSON) counts as ready.
-    private static func isReady(_ body: Data) -> Bool {
-        guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-              let ready = obj["ready"] as? Bool else { return true }
-        return ready
+    /// The `ready` flag of a 200 health body; nil when the body is not JSON or has no boolean `ready`
+    /// (an HTML catch-all or captive portal must not look like a PTCGO server).
+    private static func readyFlag(_ body: Data) -> Bool? {
+        (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["ready"] as? Bool
     }
 
     private static func banner(from body: Data) -> String? {

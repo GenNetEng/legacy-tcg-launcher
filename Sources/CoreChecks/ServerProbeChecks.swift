@@ -167,4 +167,38 @@ func runServerProbeChecks() async {
           ServerProbe.deriveName(fromBanner: "  Welcome to Foo!  ") == "Foo")
     check("deriveName: empty -> nil", ServerProbe.deriveName(fromBanner: "") == nil)
     check("deriveName: only prefix -> nil", ServerProbe.deriveName(fromBanner: "Welcome to !") == nil)
+
+    // MARK: review follow-ups
+    do {
+        let (s, _) = await probe(["/health": .reply(status: 200, body: "<html>captive portal</html>"), "/motd.json": .fail])
+        check("probe: 200 HTML (no ready flag) -> offline, not online", s.state == .offline && s.reason == "health unrecognized", "got \(s)")
+        let (s2, _) = await probe(["/health": .reply(status: 200, body: #"{"status":"ok"}"#), "/motd.json": .fail])
+        check("probe: 200 JSON without ready -> offline", s2.state == .offline, "got \(s2.state)")
+    }
+    do {
+        let (s, _) = await probe(["/health": .reply(status: 404, body: ""), "/motd.json": .fail], tcpOpen: false)
+        check("probe: health 404 + port closed -> partial", s.state == .partial, "got \(s.state)")
+    }
+    do {
+        let big = Data(repeating: 0x20, count: ServerProbe.maxBytes + 1)
+        let (s, _) = await probe(["/health": .reply(status: 200, body: readyBody), "/motd.json": .rawReply(status: 200, body: big)])
+        check("probe: oversize motd keeps state, drops banner", s.state == .online && s.banner == nil, "got \(s)")
+    }
+    do {
+        let httpsURL = URL(string: "https://127.0.0.1:8000/health")!
+        let (s, _) = await probe(["/health": .reply(status: 200, body: readyBody, finalURL: httpsURL), "/motd.json": .fail])
+        check("probe: scheme-changing redirect -> offline", s.state == .offline, "got \(s.state)")
+    }
+    // URL rules, table-driven. Blocked = offline "blocked URL" and no request made.
+    let blocked = ["http://localhost./", "http://127.0.0.1.evil.com/", "http://2130706433/", "http://0x7f.0.0.1/",
+                   "http://user@127.0.0.1/", "https://user:pw@example.com/", "ftp://example.com/", "file:///etc/passwd",
+                   "javascript:alert(1)", "http://evil.com/", "//example.com/", ""]
+    for u in blocked {
+        let (s, t) = await probe(["/health": .reply(status: 200, body: readyBody)], versionURL: u)
+        check("probe: blocked URL \(u.debugDescription)", s.state == .offline && t.requested.isEmpty && t.tcpCalls.isEmpty, "got \(s) requested \(t.requested)")
+    }
+    for u in ["HTTP://LOCALHOST:8000/", "http://127.0.0.1:8000/", "https://Example.COM/", "  http://127.0.0.1:8000/  "] {
+        let (s, t) = await probe(["/health": .reply(status: 200, body: readyBody), "/motd.json": .fail], versionURL: u)
+        check("probe: allowed URL \(u.debugDescription)", s.state == .online && !t.requested.isEmpty, "got \(s)")
+    }
 }

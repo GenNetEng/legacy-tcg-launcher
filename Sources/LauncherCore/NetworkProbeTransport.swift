@@ -23,6 +23,11 @@ public struct NetworkProbeTransport: ProbeTransport {
         let start = ContinuousClock.now
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        // Declared length over the cap: do not read at all (the probe treats this as too large).
+        if http.expectedContentLength > Int64(maxBytes) {
+            return ProbeHTTPResponse(statusCode: http.statusCode, body: Data(count: maxBytes + 1),
+                                     finalURL: http.url ?? url, elapsedMs: 0)
+        }
         var body = Data()
         // Read one byte past the cap so the caller can tell "exactly at cap" from "over".
         for try await byte in bytes {
@@ -38,20 +43,25 @@ public struct NetworkProbeTransport: ProbeTransport {
         guard let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)), !host.isEmpty else { return false }
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
         let gate = OnceGate()
-        return await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
-            let finish: @Sendable (Bool) -> Void = { ok in
-                if gate.claim() { connection.cancel(); cont.resume(returning: ok) }
-            }
-            connection.stateUpdateHandler = { state in
-                switch state {
-                case .ready: finish(true)
-                case .failed, .cancelled: finish(false)
-                case .waiting: finish(false) // no route or refused: do not wait for a retry
-                default: break
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                let done: @Sendable (Bool) -> Void = { ok in
+                    if gate.claim() { connection.stateUpdateHandler = nil; connection.cancel(); cont.resume(returning: ok) }
                 }
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready: done(true)
+                    case .failed, .cancelled: done(false)
+                    case .waiting: done(false) // no route or refused: do not wait for a retry
+                    default: break
+                    }
+                }
+                if Task.isCancelled { done(false); return }
+                connection.start(queue: DispatchQueue(label: "probe.tcp"))
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { done(false) }
             }
-            connection.start(queue: DispatchQueue(label: "probe.tcp"))
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish(false) }
+        } onCancel: {
+            connection.cancel() // fires .cancelled -> done(false)
         }
     }
 }
