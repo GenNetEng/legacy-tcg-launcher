@@ -90,4 +90,60 @@ func runClientVersionChecks() async {
         let (s, t) = await probeStatus(["/health": .reply(status: 200, body: readyBody), "/patch/manifest.json": .reply(status: 200, body: manifestOK)], versionURL: "http://evil.com/")
         check("probe: blocked URL makes no manifest request", s.state == .offline && t.requested.isEmpty)
     }
+
+    runVersionWarningChecks()
+    await runModelInstalledBuildChecks()
+}
+
+// MARK: presentation + model (PR B)
+
+private func runVersionWarningChecks() {
+    let now = Date(timeIntervalSince1970: 2_000_000)
+    func pres(_ build: Int?, installed: Int?, state: ServerState = .online) -> ServerStatusPresentation {
+        ServerStatusPresentation(status: ServerStatus(state: state, latencyMs: 5, serverClientBuild: build), hostname: "h",
+                                 checkedAt: now, now: now, installedBuild: installed)
+    }
+    let w = pres(5815, installed: 5800).versionWarning
+    check("warning: mismatch title", w?.title == "Client version mismatch", "got \(String(describing: w))")
+    check("warning: mismatch text names both builds", w?.summary == "Server expects build 5815, you have 5800.", "got \(String(describing: w?.summary))")
+    check("warning: mismatch says play still works", w?.note == "Play still works; the game may not run.")
+    check("warning: accessibility reads full sentence",
+          w?.accessibilityLabel == "Warning: client version mismatch. Server expects build 5815, you have 5800. Play still works; the game may not run.",
+          "got \(String(describing: w?.accessibilityLabel))")
+    check("warning: match -> none", pres(5815, installed: 5815).versionWarning == nil)
+    check("warning: server build unknown -> none", pres(nil, installed: 5800).versionWarning == nil)
+    check("warning: installed unknown -> none", pres(5815, installed: nil).versionWarning == nil)
+    check("warning: default init has none", ServerStatusPresentation(status: ServerStatus(state: .online, serverClientBuild: 5815),
+          hostname: "h", checkedAt: nil, now: now).versionWarning == nil)
+    check("warning: starting server still warns", pres(5815, installed: 5800, state: .starting).versionWarning != nil)
+    let offline = ServerStatusPresentation(status: ServerStatus(state: .offline, reason: "unreachable"), hostname: "h", checkedAt: now, now: now, installedBuild: 5800)
+    check("warning: offline (no build) -> none", offline.versionWarning == nil)
+    check("warning: nil status -> none", ServerStatusPresentation(status: nil, hostname: "h", checkedAt: nil, now: now, installedBuild: 5800).versionWarning == nil)
+    check("warning: does not change state/label", pres(5815, installed: 5800).label == "Online" && pres(5815, installed: 5800).tint == .online)
+}
+
+@MainActor
+private func modelInstalledBuild(plist: [String: Any]?) -> Int? {
+    let root = makeFakeBundle()
+    if let plist, let d = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) {
+        try? d.write(to: root.appendingPathComponent("Contents/Info.plist"))
+    }
+    let m = LauncherModel(directory: tempDir(), opener: ModelNoopOpener(), isGameRunning: { _ in false })
+    m.setBundleURL(root)
+    return m.installedBuild
+}
+
+private struct ModelNoopOpener: AppOpening { func open(_ bundleURL: URL) async throws {} }
+
+private func runModelInstalledBuildChecks() async {
+    let ok = await MainActor.run { modelInstalledBuild(plist: ["CFBundleVersion": "2.95.0.5815"]) }
+    check("model: installedBuild read from the chosen bundle", ok == 5815, "got \(String(describing: ok))")
+    let none = await MainActor.run { modelInstalledBuild(plist: nil) }
+    check("model: no Info.plist -> installedBuild nil", none == nil)
+    let bad = await MainActor.run { () -> Int? in
+        let m = LauncherModel(directory: tempDir(), opener: ModelNoopOpener(), isGameRunning: { _ in false })
+        m.setBundleURL(FileManager.default.temporaryDirectory.appendingPathComponent("nope-\(UUID().uuidString).app"))
+        return m.installedBuild
+    }
+    check("model: invalid bundle -> installedBuild nil", bad == nil)
 }

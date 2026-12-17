@@ -1,6 +1,13 @@
 import Foundation
 
 public enum StatusSymbol: Equatable, Sendable { case circle, halfCircle, diamond, cross, hollow }
+public struct VersionWarning: Equatable, Sendable {
+    public var title: String
+    public var summary: String
+    public var note: String
+    public var accessibilityLabel: String
+}
+
 public enum StatusTint: Equatable, Sendable { case online, warning, offline, neutral }
 
 /// Everything the Play tab and sidebar show about a server, as plain values. No UI types.
@@ -15,8 +22,17 @@ public struct ServerStatusPresentation: Equatable, Sendable {
     public var lastCheckedText: String
     public var reasonText: String?
     public var bannerText: String?
+    /// Set only when the server's and the installed client builds are both known and differ.
+    public var versionWarning: VersionWarning?
 
-    public init(status: ServerStatus?, hostname: String, checkedAt: Date?, now: Date) {
+    public init(status: ServerStatus?, hostname: String, checkedAt: Date?, now: Date, installedBuild: Int? = nil) {
+        if case .mismatch(let server, let installed) = ClientVersion.compare(server: status?.serverClientBuild, installed: installedBuild) {
+            let title = "Client version mismatch"
+            let summary = "Server expects build \(server), you have \(installed)."
+            let note = "Play still works; the game may not run."
+            versionWarning = VersionWarning(title: title, summary: summary, note: note,
+                                            accessibilityLabel: "Warning: client version mismatch. \(summary) \(note)")
+        }
         let host = hostname.trimmingCharacters(in: .whitespacesAndNewlines)
         hostText = host.isEmpty ? "—" : host
         lastCheckedText = checkedAt.map { Self.relative(from: $0, to: now) } ?? "—"
