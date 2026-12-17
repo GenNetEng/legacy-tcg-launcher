@@ -311,8 +311,10 @@ private func runPresentationChecks() {
     let off = pres(ServerStatus(state: .offline, reason: "Timed out after 2 s"))
     check("present: offline with reason", off.label == "Offline" && off.tint == .offline && off.latencyText == "—"
           && off.portText == "unknown" && off.reasonText == "Timed out after 2 s"
-          && off.accessibilityLabel == "Server offline, Timed out after 2 s", off.accessibilityLabel)
+          && off.accessibilityLabel == "Server offline, timed out after 2 s", off.accessibilityLabel)
     check("present: online has no reason", on.reasonText == nil)
+    check("present: reason is capitalized for display", pres(ServerStatus(state: .offline, reason: "unreachable")).reasonText == "Unreachable"
+          && pres(ServerStatus(state: .offline, reason: "blocked URL")).reasonText == "Blocked URL")
     let ch = pres(ServerStatus(state: .checking))
     check("present: checking is hollow", ch.label == "Checking…" && ch.symbol == .hollow && ch.tint == .neutral
           && ch.accessibilityLabel == "Checking server")
