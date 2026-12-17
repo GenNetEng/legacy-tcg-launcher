@@ -164,43 +164,21 @@ func runModelStatusChecks() async {
     } catch { check("poll: setup", false, "\(error)") }
 
     do {
-        // editing URL/host clears status and re-probes after a debounce; other edits do nothing
+        // saving a changed URL/host clears status and re-probes at once; other edits do nothing
         let prober = FakeProber(), sleeper = FakeSleeper()
         prober.set(urlA, online); prober.set(urlB, starting); prober.set(urlC, online)
         let (m, a, _) = try await makeModel(prober: prober, sleeper: sleeper)
         await m.refreshStatuses()
-        await MainActor.run { m.edit(a) { $0.name = "Renamed" } }
+        await MainActor.run { saveEdit(m) { $0.name = "Renamed" } }
         let statusKept = await MainActor.run { m.statuses[a] == online }
-        check("edit: name-only edit keeps status and starts no probe", statusKept && sleeper.pending == 0 && prober.calls.count == 2)
-        await MainActor.run { m.edit(a) { $0.config.versionURL = urlC } }
-        let cleared = await MainActor.run { m.statuses[a] == nil }
-        check("edit: URL change clears status", cleared)
-        _ = await until { sleeper.pending == 1 }
-        check("edit: re-probe waits for debounce", sleeper.durations.last == LauncherModel.editDebounce && prober.count(urlC) == 0,
-              "sleeps \(sleeper.durations) c-calls \(prober.count(urlC))")
-        sleeper.releaseAll()
+        check("save: name-only edit keeps status and starts no probe", statusKept && prober.calls.count == 2)
+        await MainActor.run { saveEdit(m) { $0.config.versionURL = urlC } }
         await m.waitForProbes()
-        await MainActor.run { check("edit: re-probe stores new status", m.statuses[a] == online && prober.count(urlC) == 1, "got \(String(describing: m.statuses[a]))") }
-
-        await MainActor.run { m.edit(a) { $0.config.hostname = "other.example" } }
-        let hostCleared = await MainActor.run { m.statuses[a] == nil }
-        check("edit: hostname change clears status", hostCleared)
-        _ = await until { sleeper.pending == 1 }
-        sleeper.releaseAll()
+        await MainActor.run { check("save: URL change re-probes the new URL", m.statuses[a] == online && prober.count(urlC) == 1 && sleeper.durations.isEmpty) }
+        await MainActor.run { saveEdit(m) { $0.config.hostname = "other.example" } }
         await m.waitForProbes()
-
-        // debounce collapses a burst (urlB was already probed once above as profile B)
-        let bBefore = prober.count(urlB)
-        await MainActor.run {
-            m.edit(a) { $0.config.versionURL = urlA + "x" }
-            m.edit(a) { $0.config.versionURL = urlB }
-        }
-        _ = await until { sleeper.pending == 1 }
-        sleeper.releaseAll()
-        await m.waitForProbes()
-        check("edit: burst probes only the final URL", prober.count(urlA + "x") == 0 && prober.count(urlB) == bBefore + 1,
-              "x-calls \(prober.count(urlA + "x")) b-calls \(prober.count(urlB))")
-    } catch { check("edit: setup", false, "\(error)") }
+        await MainActor.run { check("save: hostname change re-probes", prober.count(urlC) == 2) }
+    } catch { check("save: setup", false, "\(error)") }
 
     do {
         // stale in-flight result for an edited profile is discarded
@@ -209,15 +187,11 @@ func runModelStatusChecks() async {
         let (m, a, _) = try await makeModel(prober: prober, sleeper: sleeper)
         let task = Task { await m.refreshStatuses() }
         _ = await until { prober.count(urlA) == 1 }
-        await MainActor.run { m.edit(a) { $0.config.versionURL = urlC } }
+        await MainActor.run { saveEdit(m) { $0.config.versionURL = urlC } }
         prober.release(urlA)
         await task.value
-        _ = await until { sleeper.pending == 1 }
-        let discarded = await MainActor.run { m.statuses[a] == nil }
-        check("stale: old-URL result is discarded after edit", discarded)
-        sleeper.releaseAll()
         await m.waitForProbes()
-        await MainActor.run { check("stale: new-URL probe still lands", m.statuses[a] == starting, "got \(String(describing: m.statuses[a]))") }
+        await MainActor.run { check("stale: old-URL result is discarded, new-URL probe lands", m.statuses[a] == starting, "got \(String(describing: m.statuses[a]))") }
     } catch { check("stale: setup", false, "\(error)") }
 
     do {
@@ -250,31 +224,27 @@ func runModelStatusChecks() async {
     } catch { check("draft: setup", false, "\(error)") }
 
     do {
-        // unsaved invalid draft is never probed; first save carries the status to the new id
+        // unsaved invalid draft is never probed; first save puts the status on the new id
         let prober = FakeProber(), sleeper = FakeSleeper()
         prober.set(urlA, online); prober.set(urlB, starting); prober.set(urlC, starting)
         let (m, _, _) = try await makeModel(prober: prober, sleeper: sleeper)
-        let draft = await MainActor.run { () -> UUID in
+        let draftID = await MainActor.run { () -> UUID in
             m.addProfile()
-            let id = m.selectedID!
-            m.edit(id) { $0.name = ""; $0.config = cfg(urlC) } // key set, name invalid -> stays unsaved
-            return id
-        }
-        _ = await until { sleeper.pending == 1 }
-        sleeper.releaseAll()
-        await m.waitForProbes()
-        await m.refreshStatuses()
-        check("draft: invalid unsaved draft is not probed (debounce or poll)", prober.count(urlC) == 0, "calls \(prober.count(urlC))")
-        let saved = await MainActor.run { () -> UUID in
-            m.edit(draft) { $0.name = "Saved draft" } // valid now: saved, new id, key unchanged
+            m.updateDraft { $0.name = ""; $0.config = cfg(urlC) }
             return m.selectedID!
         }
-        check("draft: first save assigns a new id", saved != draft)
-        _ = await until { sleeper.pending == 1 }
-        sleeper.releaseAll()
+        let refused = await MainActor.run { !m.commitEdit() }
+        await m.refreshStatuses()
+        check("draft: invalid unsaved draft is refused and never probed", refused && prober.count(urlC) == 0, "calls \(prober.count(urlC))")
+        let saved = await MainActor.run { () -> UUID in
+            m.updateDraft { $0.name = "Saved draft" }
+            m.commitEdit()
+            return m.selectedID!
+        }
+        check("draft: first save assigns a new id", saved != draftID)
         await m.waitForProbes()
         await MainActor.run {
-            check("draft: status lands on the saved profile's id", m.statuses[saved] == starting && m.statuses[draft] == nil,
+            check("draft: status lands on the saved profile's id", m.statuses[saved] == starting && m.statuses[draftID] == nil,
                   "got \(m.statuses)")
         }
     } catch { check("draft2: setup", false, "\(error)") }

@@ -433,10 +433,9 @@ do {
         check("model: play blocked, no profile", m.playBlocker == .noProfile)
         m.addProfile()
         check("model: add selects unsaved draft", m.selectedID != nil && m.profiles.count == 1)
-        check("model: new draft invalid", !m.issues.isEmpty && m.playBlocker == .invalidProfile)
+        check("model: new draft invalid and locked", !m.issues.isEmpty && m.playBlocker == .editing && m.isEditing)
         check("model: draft not persisted", ((try? ProfileStore(directory: dir).list()) ?? [Profile(name: "x", config: uiCfg)]).isEmpty)
-        let id = m.selectedID!
-        m.edit(id) { $0.name = "Spirit"; $0.config = uiCfg }
+        check("model: valid draft saves", saveEdit(m) { $0.name = "Spirit"; $0.config = uiCfg })
         check("model: valid edit clears issues", m.issues.isEmpty)
         let saved = (try? ProfileStore(directory: dir).list()) ?? []
         check("model: valid draft persisted", saved.count == 1 && saved[0].name == "Spirit" && saved[0].config == uiCfg)
@@ -445,12 +444,14 @@ do {
         m.duplicateSelected()
         check("model: duplicate persisted + selected", m.profiles.count == 2 && m.selectedProfile?.name == "Spirit copy"
               && ((try? ProfileStore(directory: dir).list().count) ?? 0) == 2)
-        m.edit(m.selectedID!) { $0.config.hostname = "" }
+        m.beginEditing()
+        m.updateDraft { $0.config.hostname = "" }
         check("model: invalid edit reports issue", m.issues[.hostname] == .required)
         check("model: invalid edit not persisted", ((try? ProfileStore(directory: dir).list().first { $0.name == "Spirit copy" }?.config.hostname) ?? "") == "127.0.0.1")
-        m.edit(m.selectedID!) { $0.config.hostname = "127.0.0.1"; $0.name = "Spirit" }
+        m.updateDraft { $0.config.hostname = "127.0.0.1"; $0.name = "Spirit" }
         check("model: duplicate name flagged", m.issues[.name] == .duplicateName)
-        check("model: duplicate name blocks Play", m.playBlocker == .invalidProfile)
+        check("model: duplicate name cannot be saved", !m.commitEdit() && m.isEditing)
+        m.cancelEdit()
         m.deleteSelected()
         check("model: delete removes + reselects", m.profiles.count == 1 && m.selectedID == m.profiles.first?.id)
     }
@@ -489,7 +490,8 @@ do {
     await MainActor.run {
         check("model: corrupt store -> banner", m.banner?.contains("unreadable") == true)
         m.addProfile()
-        m.edit(m.selectedID ?? UUID()) { $0.name = "X"; $0.config = uiCfg }
+        m.updateDraft { $0.name = "X"; $0.config = uiCfg }
+        m.commitEdit()
     }
     check("model: corrupt store left untouched", (try? Data(contentsOf: file)) == Data("{broken".utf8))
 } catch { check("model: corrupt setup", false, "\(error)") }
@@ -498,6 +500,7 @@ await runServerProbeChecks()
 await runNetworkTransportChecks()
 await runModelStatusChecks()
 runProfileImportChecks()
+await runEditSessionChecks()
 
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

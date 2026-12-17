@@ -59,7 +59,7 @@ public enum ProfileValidation {
 
 /// Why Play is disabled. `nil` from `PlayGate.blocker` means it is enabled.
 public enum PlayBlocker: Equatable, Sendable {
-    case noBundle, noProfile, invalidProfile, gameRunning
+    case noBundle, noProfile, invalidProfile, gameRunning, editing
 }
 
 public enum PlayGate {

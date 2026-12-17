@@ -4,6 +4,11 @@ import Foundation
 public struct ImportDraft: Equatable, Sendable {
     public var name: String
     public var config: CakeConfig
+
+    public init(name: String, config: CakeConfig) {
+        self.name = name
+        self.config = config
+    }
 }
 
 /// Turns pasted or file `cake.cfg` text into a draft profile. No I/O, no network.
