@@ -27,6 +27,20 @@ final class LoopbackServer: @unchecked Sendable {
                     reply = Self.http(200, body: Data(repeating: 0x41, count: ServerProbe.maxBytes + 500))
                 case "/redir":
                     reply = Self.http(302, body: Data(), extra: "Location: http://localhost:1/health\r\n")
+                case "/chunked":
+                    // No Content-Length: forces the streaming cap rather than the declared-length shortcut.
+                    var d = Data("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".utf8)
+                    d.append(Data(repeating: 0x41, count: ServerProbe.maxBytes + 500))
+                    reply = d
+                case "/drip":
+                    // Header now, then one byte every 300 ms: idle timeout never fires, total timeout must.
+                    conn.send(content: Data("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n".utf8), completion: .contentProcessed { _ in })
+                    for i in 1...20 {
+                        queue.asyncAfter(deadline: .now() + .milliseconds(300 * i)) {
+                            conn.send(content: Data("x".utf8), completion: .contentProcessed { _ in })
+                        }
+                    }
+                    reply = nil
                 default: reply = nil // never answers: exercises the timeout
                 }
                 if let reply { conn.send(content: reply, completion: .contentProcessed { _ in conn.cancel() }) }
@@ -79,6 +93,20 @@ func runNetworkTransportChecks() async {
         let r = try await t.get(URL(string: "\(base)/big")!, timeout: 2, maxBytes: ServerProbe.maxBytes)
         check("transport: body read stops just past the cap", r.body.count == ServerProbe.maxBytes + 1, "got \(r.body.count)")
     } catch { check("transport: oversize GET", false, "\(error)") }
+
+    do {
+        let r = try await t.get(URL(string: "\(base)/chunked")!, timeout: 2, maxBytes: ServerProbe.maxBytes)
+        check("transport: streaming body read stops just past the cap", r.body.count == ServerProbe.maxBytes + 1, "got \(r.body.count)")
+    } catch { check("transport: chunked oversize GET", false, "\(error)") }
+
+    let drip0 = Date()
+    do {
+        _ = try await t.get(URL(string: "\(base)/drip")!, timeout: 1, maxBytes: ServerProbe.maxBytes)
+        check("transport: slow drip hits the total timeout", false, "no error after \(Date().timeIntervalSince(drip0))s")
+    } catch {
+        let took = Date().timeIntervalSince(drip0)
+        check("transport: slow drip hits the total timeout", took < 2.5, "took \(took)s")
+    }
 
     do {
         let r = try await t.get(URL(string: "\(base)/redir")!, timeout: 2, maxBytes: ServerProbe.maxBytes)
