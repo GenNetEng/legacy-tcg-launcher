@@ -5,7 +5,7 @@ import Observation
 @MainActor @Observable
 public final class LauncherModel {
     public private(set) var profiles: [Profile] = []
-    public var selectedID: UUID?
+    public private(set) var selectedID: UUID?
     public private(set) var issues: [ProfileField: FieldIssue] = [:]
     public private(set) var status = StatusMessages.idle
     public private(set) var banner: String?
@@ -18,6 +18,11 @@ public final class LauncherModel {
     public private(set) var lastAppliedID: UUID?
     /// Latest probe result per profile id. Absent = never probed or invalidated.
     public private(set) var statuses: [UUID: ServerStatus] = [:]
+    /// When each status was stored (injectable clock).
+    public private(set) var checkedAt: [UUID: Date] = [:]
+    /// Working copy while the Edit tab is unlocked. nil = not editing.
+    public private(set) var draft: Profile?
+    public var isEditing: Bool { draft != nil }
 
     private let store: ProfileStore
     private let settings: SettingsStore
@@ -25,10 +30,16 @@ public final class LauncherModel {
     private let isGameRunning: @Sendable (GameBundle) -> Bool
     private let prober: ServerProbing
     private var pollTask: Task<Void, Never>?
-    private var editProbes: [UUID: Task<Void, Never>] = [:]
+    private var probeTasks: [UUID: Task<Void, Never>] = [:]
+    /// Selection to restore when a new-profile draft is cancelled.
+    private var returnSelection: UUID?
+    /// Name a new draft started with; if it is still that at first save, the server's name may replace it.
+    private var pristineName: String?
+    /// Saved profiles whose default name may still be replaced by the server's name (once).
+    private var suggestable: Set<UUID> = []
     private let sleep: @Sendable (Duration) async throws -> Void
+    private let now: @Sendable () -> Date
     public let pollInterval: Duration
-    public nonisolated static let editDebounce: Duration = .milliseconds(600)
     /// Drafts not yet saved (invalid, or never valid). Persisted on the first valid edit.
     private var unsaved: Set<UUID> = []
 
@@ -37,7 +48,9 @@ public final class LauncherModel {
                 isGameRunning: @escaping @Sendable (GameBundle) -> Bool = { BundleLocator.isRunning($0) },
                 prober: ServerProbing = ServerProbe(transport: NetworkProbeTransport()),
                 pollInterval: Duration = .seconds(30),
-                sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+                sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                now: @escaping @Sendable () -> Date = { Date() }) {
+        self.now = now
         store = ProfileStore(directory: directory)
         settings = SettingsStore(directory: directory)
         self.opener = opener
@@ -51,6 +64,7 @@ public final class LauncherModel {
     public var selectedProfile: Profile? { profiles.first { $0.id == selectedID } }
 
     public var playBlocker: PlayBlocker? {
+        if isEditing { return .editing }
         let base = PlayGate.blocker(bundle: bundle, profile: selectedProfile, gameRunning: gameRunning)
         // Name problems (blank/duplicate) also block Play: the in-memory profile differs from what is saved.
         if base == nil || base == .gameRunning, !issues.isEmpty, bundle != nil, selectedProfile != nil { return .invalidProfile }
@@ -60,6 +74,7 @@ public final class LauncherModel {
     // MARK: lifecycle
 
     public func load() {
+        draft = nil; unsaved = []; returnSelection = nil; pristineName = nil; suggestable = []
         do { profiles = try store.list(); banner = nil }
         catch ProfileStoreError.corruptStore { profiles = []; banner = StatusMessages.corruptStoreBanner }
         catch { profiles = []; status = StatusMessages.store(error as? ProfileStoreError ?? .io) }
@@ -108,6 +123,24 @@ public final class LauncherModel {
     private func apply(_ status: ServerStatus, to id: UUID, key: ProbeKey) {
         guard let p = profiles.first(where: { $0.id == id }), Self.key(p) == key else { return }
         statuses[id] = status
+        if status.state != .checking { checkedAt[id] = now() }
+        suggestName(for: id, from: status)
+    }
+
+    private func clearStatus(_ id: UUID) {
+        statuses[id] = nil
+        checkedAt[id] = nil
+    }
+
+    /// A freshly created profile that still has its default name takes the server's name, once, if it is free.
+    private func suggestName(for id: UUID, from status: ServerStatus) {
+        guard suggestable.contains(id), draft?.id != id, let name = status.derivedName, !name.isEmpty,
+              let i = profiles.firstIndex(where: { $0.id == id }) else { return }
+        suggestable.remove(id)
+        guard !profiles.contains(where: { $0.name == name }) else { return }
+        var renamed = profiles[i]
+        renamed.name = name
+        do { try store.update(renamed); profiles[i] = renamed; revalidate() } catch { report(error) }
     }
 
     private func probeOne(_ id: UUID) async {
@@ -136,19 +169,14 @@ public final class LauncherModel {
         }
     }
 
-    /// Waits for debounced edit-triggered probes (for tests).
+    /// Waits for probes started by saving a profile (for tests).
     public func waitForProbes() async {
-        for task in Array(editProbes.values) { await task.value }
+        for task in Array(probeTasks.values) { await task.value }
     }
 
-    private func scheduleProbe(_ id: UUID) {
-        editProbes[id]?.cancel()
-        editProbes[id] = Task { [weak self] in
-            guard let self else { return }
-            let sleep = self.sleep
-            do { try await sleep(Self.editDebounce) } catch { return }
-            await self.probeOne(id)
-        }
+    private func startProbe(_ id: UUID) {
+        probeTasks[id]?.cancel()
+        probeTasks[id] = Task { [weak self] in await self?.probeOne(id) }
     }
 
     // MARK: bundle
@@ -171,25 +199,109 @@ public final class LauncherModel {
         } catch { bundle = nil; bundleError = .notFound; status = StatusMessages.bundle(.notFound) }
     }
 
+    // MARK: edit session
+
+    /// Unlocks the form for the selected profile. The draft is a copy: nothing is saved until `commitEdit`.
+    public func beginEditing() {
+        guard !isEditing, let p = selectedProfile else { return }
+        draft = p
+        revalidate()
+    }
+
+    public func updateDraft(_ change: (inout Profile) -> Void) {
+        guard draft != nil else { return }
+        change(&draft!)
+        revalidate()
+    }
+
+    /// Validates and saves the draft. Returns false (and stays in edit mode) when invalid or the save failed.
+    @discardableResult
+    public func commitEdit() -> Bool {
+        guard let d = draft, let i = profiles.firstIndex(where: { $0.id == d.id }) else { return false }
+        guard validNow(d) else { revalidate(); return false }
+        let old = profiles[i]
+        let id: UUID
+        do {
+            if unsaved.contains(d.id) {
+                let made = try store.create(name: d.name, config: d.config)
+                profiles[i] = made
+                unsaved.remove(d.id)
+                id = made.id
+                if selectedID == d.id { selectedID = made.id }
+                if d.name == pristineName { suggestable.insert(made.id) }
+                pristineName = nil
+                clearStatus(id)
+                startProbe(id)
+            } else {
+                try store.update(d)
+                profiles[i] = d
+                id = d.id
+                if d.name != old.name { suggestable.remove(id) }
+                if Self.key(d) != Self.key(old) {
+                    clearStatus(id)
+                    startProbe(id)
+                }
+            }
+        } catch { report(error); return false }
+        draft = nil
+        returnSelection = nil
+        revalidate()
+        return true
+    }
+
+    /// Drops the draft. A never-saved new profile is removed and the previous selection restored.
+    public func cancelEdit() {
+        guard let d = draft else { return }
+        if unsaved.contains(d.id) {
+            unsaved.remove(d.id)
+            profiles.removeAll { $0.id == d.id }
+            if selectedID == d.id { selectedID = returnSelection }
+            pristineName = nil
+        }
+        draft = nil
+        returnSelection = nil
+        revalidate()
+    }
+
+    /// Saves a reviewed import as a new profile, selects it and probes it. Not allowed while editing.
+    public func saveImport(_ imported: ImportDraft) -> ImportSaveResult {
+        guard !isEditing else { return .failed }
+        let found = ProfileValidation.issues(name: imported.name, config: imported.config, otherNames: profiles.map(\.name))
+        guard found.isEmpty else { return .invalid(found) }
+        do {
+            let made = try store.create(name: imported.name, config: imported.config)
+            profiles.append(made)
+            selectedID = made.id
+            revalidate()
+            startProbe(made.id)
+            return .saved(made.id)
+        } catch { report(error); return .failed }
+    }
+
     // MARK: profiles
 
     public func select(_ id: UUID?) {
+        guard !isEditing else { return }
         selectedID = id
         revalidate()
     }
 
     public func addProfile() {
+        guard !isEditing else { return }
         let blank = CakeConfig(hostname: "", versionURL: "", assetURL: "", iosAppSecret: "",
                                androidAppSecret: "", windowsAppSecret: "", macAppSecret: "")
         let p = Profile(name: ProfileOps.newName(existing: profiles.map(\.name)), config: blank)
         profiles.append(p)
         unsaved.insert(p.id)
+        returnSelection = selectedID
+        pristineName = p.name
         selectedID = p.id
+        draft = p
         revalidate()
     }
 
     public func duplicateSelected() {
-        guard let src = selectedProfile else { return }
+        guard !isEditing, let src = selectedProfile else { return }
         do {
             let made = try store.create(name: ProfileOps.copyName(of: src.name, existing: profiles.map(\.name)),
                                         config: src.config)
@@ -200,56 +312,18 @@ public final class LauncherModel {
     }
 
     public func deleteSelected() {
-        guard let id = selectedID else { return }
+        guard !isEditing, let id = selectedID else { return }
         if !unsaved.contains(id) {
             do { try store.delete(id) } catch { report(error); return }
         }
         unsaved.remove(id)
-        statuses[id] = nil
-        editProbes.removeValue(forKey: id)?.cancel()
+        clearStatus(id)
+        suggestable.remove(id)
+        probeTasks.removeValue(forKey: id)?.cancel()
         let next = ProfileOps.selectionAfterDeleting(id, from: profiles.map(\.id))
         profiles.removeAll { $0.id == id }
         selectedID = next
         revalidate()
-    }
-
-    /// Applies an edit in memory and autosaves when the result is valid.
-    public func edit(_ id: UUID, _ change: (inout Profile) -> Void) {
-        guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
-        let before = Self.key(profiles[i])
-        change(&profiles[i])
-        defer {
-            let finalID = profiles[i].id
-            let keyChanged = Self.key(profiles[i]) != before
-            let moved = statuses[id]
-            if finalID != id {
-                // First save of a draft assigns a new id: carry the status and pending probe over.
-                statuses[id] = nil
-                editProbes.removeValue(forKey: id)?.cancel()
-            }
-            if keyChanged {
-                // URL or host changed: the old result no longer describes this profile.
-                statuses[finalID] = nil
-                scheduleProbe(finalID)
-            } else if finalID != id {
-                // An in-flight probe for the old id is dropped, so a carried "checking" would stick.
-                statuses[finalID] = moved?.state == .checking ? nil : moved
-                if statuses[finalID] == nil { scheduleProbe(finalID) }
-            }
-        }
-        let p = profiles[i]
-        revalidate()
-        guard validNow(p) else { return }
-        do {
-            if unsaved.contains(id) {
-                let made = try store.create(name: p.name, config: p.config)
-                profiles[i].id = made.id
-                unsaved.remove(id)
-                if selectedID == id { selectedID = made.id }
-            } else {
-                try store.update(p)
-            }
-        } catch { report(error) }
     }
 
     private func validNow(_ p: Profile) -> Bool {
@@ -258,7 +332,7 @@ public final class LauncherModel {
     }
 
     private func revalidate() {
-        guard let p = selectedProfile else { issues = [:]; return }
+        guard let p = draft ?? selectedProfile else { issues = [:]; return }
         issues = ProfileValidation.issues(name: p.name, config: p.config,
                                           otherNames: profiles.filter { $0.id != p.id }.map(\.name))
     }
@@ -277,7 +351,7 @@ public final class LauncherModel {
             case .gameRunning: status = StatusMessages.gameRunning
             case .noBundle: if let e = bundleError { status = StatusMessages.bundle(e) }
             case .invalidProfile: status = Status(text: "Fix the highlighted fields first.", kind: .error)
-            case .noProfile: break
+            case .noProfile, .editing: break
             }
             return
         }
