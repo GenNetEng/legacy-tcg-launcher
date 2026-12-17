@@ -128,6 +128,10 @@ private struct Sidebar: View {
                     .accessibilityLabel("Import cake.cfg")
             }
             .padding(6)
+            Text(AppVersion.label(info: Bundle.main.infoDictionary))
+                .font(.system(size: 10, design: .monospaced)).foregroundStyle(Color.textMuted)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 8)
+                .accessibilityLabel("Version \(AppVersion.label(info: Bundle.main.infoDictionary))")
         }
         .background(Color.surface)
     }
