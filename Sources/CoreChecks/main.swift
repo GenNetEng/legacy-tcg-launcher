@@ -493,5 +493,8 @@ do {
     check("model: corrupt store left untouched", (try? Data(contentsOf: file)) == Data("{broken".utf8))
 } catch { check("model: corrupt setup", false, "\(error)") }
 
+await runServerProbeChecks()
+await runNetworkTransportChecks()
+
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
