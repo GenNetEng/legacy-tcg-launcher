@@ -320,6 +320,11 @@ func runEditSessionChecks() async {
         }
     } catch { check("import: setup", false, "\(error)") }
 
+    check("version: label from short version string", AppVersion.label(info: ["CFBundleShortVersionString": "0.2.0"]) == "v0.2.0")
+    check("version: no bundle info -> dev", AppVersion.label(info: nil) == "dev" && AppVersion.label(info: [:]) == "dev")
+    check("version: blank or non-string -> dev", AppVersion.label(info: ["CFBundleShortVersionString": "  "]) == "dev"
+          && AppVersion.label(info: ["CFBundleShortVersionString": 2]) == "dev")
+
     runPresentationChecks()
 }
 
