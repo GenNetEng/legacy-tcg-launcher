@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.2.0] - 2026-12-17
+
+### Added
+- `ServerProbe`: read-only health check plus TCP connect to the game port, with latency and the server's message of the day (name suggestion). 2 s timeout, 64 KB cap, no cross-host redirects, https only except loopback.
+- Status polling for all saved profiles at launch and every 30 s while the window is active, plus manual Refresh.
+- Import a profile from a pasted or chosen `cake.cfg` (masked preview, swaps-server-and-secrets warning, name suggestion with duplicate handling).
+- New launcher UI: dark sparklab-style theme (`DESIGN.md`), status dot per server with a distinct shape per state, read-only Play tab with a status hero, Edit tab with Save and Cancel, per-state status text and failure reason.
+- `ServerStatusPresentation`: plain-value status text, symbols and accessibility labels.
+
+### Changed
+- Editing is now a draft saved with Save; the live autosave and its 600 ms debounce are gone. Play, navigation, duplicate, delete and import are blocked while editing.
+- Window default size 900x600 (minimum 760x520), dark appearance only.
+- `CoreChecks` grows from 127 to 309 checks.
+
+### Known limitations
+- Interactive UI flows were not hand-verified at the time of writing; see the Open Issues in `docs/PROJECT_STATE.md`.
+- Follow-ups tracked in issues #22, #23, #27 (plus older #6, #10, #12, #14).
+
 ## [0.1.0] - 2026-12-16 (POC)
 
 ### Added
