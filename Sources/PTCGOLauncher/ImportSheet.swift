@@ -32,7 +32,7 @@ struct ImportSheet: View {
             }
             .pickerStyle(.segmented).labelsHidden().frame(width: 220)
             .onChange(of: mode) { _, m in
-                text = ""; fileName = nil; fileError = nil; nameOverride = nil; saveError = nil
+                text = ""; fileName = nil; fileError = nil; nameOverride = nil; saveError = nil; reveal = false
                 if m == .file { chooseFile() }
             }
             if mode == .paste {
@@ -65,6 +65,7 @@ struct ImportSheet: View {
                     .disabled(draft == nil || (draft?.name.trimmingCharacters(in: .whitespaces).isEmpty ?? true))
             }
         }
+        .onChange(of: text) { _, _ in reveal = false }
         .font(.system(size: 13))
         .padding(18).frame(width: 520).background(Color.surface)
         .preferredColorScheme(.dark)
@@ -129,7 +130,8 @@ struct ImportSheet: View {
         panel.prompt = "Choose"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         fileError = nil
-        guard let data = try? Data(contentsOf: url), data.count <= 64 * 1024, let s = String(data: data, encoding: .utf8) else {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
+        guard size <= 64 * 1024, let data = try? Data(contentsOf: url), let s = String(data: data, encoding: .utf8) else {
             fileError = "Couldn't read that file as text (max 64 KB)."
             return
         }

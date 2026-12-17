@@ -55,7 +55,7 @@ struct ContentView: View {
             Text("This removes the profile and its secrets from the launcher. The game is not changed.")
         }
         .confirmationDialog("Save changes to “\(model.draft?.name ?? "")”?", isPresented: $askLeave, titleVisibility: .visible) {
-            Button("Save") { if model.commitEdit() { runPending() } }
+            Button("Save") { if model.commitEdit() { runPending() } else { pendingLeave = nil } }
             Button("Discard", role: .destructive) { model.cancelEdit(); runPending() }
             Button("Cancel", role: .cancel) { pendingLeave = nil }
         } message: {
@@ -95,7 +95,7 @@ private struct Sidebar: View {
                         let selected = p.id == model.selectedID
                         Button { select(p.id) } label: {
                             HStack(spacing: 9) {
-                                StatusDot(presentation: presentation(p))
+                                StatusDot(presentation: presentation(p)).help(presentation(p).label)
                                 Text(p.name).lineLimit(1).foregroundStyle(selected ? Color.textStrong : .textBody)
                                 Spacer(minLength: 4)
                                 if p.id == model.lastAppliedID {
@@ -360,7 +360,7 @@ private struct BottomBar: View {
                 }
             }
             .buttonStyle(PlayButtonStyle())
-            .keyboardShortcut(.defaultAction)
+            .keyboardShortcut(model.isEditing ? nil : KeyboardShortcut.defaultAction)
             .disabled(model.playBlocker != nil || model.isLaunching)
             .accessibilityLabel("Play")
         }

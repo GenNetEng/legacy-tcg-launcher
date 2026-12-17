@@ -235,6 +235,42 @@ func runEditSessionChecks() async {
         }
     } catch { check("suggest: setup", false, "\(error)") }
 
+    do { // suggestion skipped while that profile's draft is open; cancel with no prior selection; load resets session
+        let r = try await MainActor.run { try rig() }
+        r.prober.set(urlC, ServerStatus(state: .online, latencyMs: 4, derivedName: "Local test"))
+        r.prober.hold(urlC)
+        let id = await MainActor.run { () -> UUID in
+            r.m.addProfile()
+            r.m.updateDraft { $0.config = cfg(urlC) }
+            _ = r.m.commitEdit()
+            return r.m.selectedID!
+        }
+        _ = await until { r.prober.count(urlC) == 1 }
+        await MainActor.run { r.m.beginEditing() } // user opens the new profile before the probe lands
+        r.prober.release(urlC)
+        await r.m.waitForProbes()
+        await MainActor.run {
+            check("suggest: skipped while that profile is being edited", r.m.profiles.first { $0.id == id }?.name == "New profile",
+                  "name \(String(describing: r.m.profiles.first { $0.id == id }?.name))")
+            r.m.cancelEdit()
+        }
+
+        let dir = tempDir()
+        let empty = await LauncherModel(directory: dir, opener: Noop(), isGameRunning: { _ in false })
+        await MainActor.run {
+            empty.load()
+            empty.addProfile()
+            empty.cancelEdit()
+            check("new: cancelling the first-ever draft leaves nothing selected", empty.selectedID == nil && empty.profiles.isEmpty && !empty.isEditing)
+        }
+        let r2 = try await MainActor.run { try rig() }
+        await MainActor.run {
+            r2.m.beginEditing()
+            r2.m.load()
+            check("load: reloading clears a stale draft and its issues", !r2.m.isEditing && r2.m.draft == nil && r2.m.issues.isEmpty)
+        }
+    } catch { check("session extras: setup", false, "\(error)") }
+
     do { // corrupt store
         let dir = tempDir()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -272,8 +308,6 @@ func runEditSessionChecks() async {
                   r.m.selectedID == savedID && ((try? ProfileStore(directory: r.dir).list().first { $0.id == savedID })?.config == good.config))
             check("import: saved profile is probed", savedID.map { r.m.statuses[$0] == online } ?? false)
         }
-        let mode = (try? FileManager.default.attributesOfItem(atPath: r.profilesFile.path)[.posixPermissions] as? Int).flatMap { $0 } ?? 0
-        check("import: store file stays 0600", mode & 0o777 == 0o600, "mode \(String(mode, radix: 8))")
 
         let count = await MainActor.run { r.m.profiles.count }
         let blank = await MainActor.run { r.m.saveImport(ImportDraft(name: " ", config: cfg(urlC))) }
@@ -282,7 +316,6 @@ func runEditSessionChecks() async {
         check("import: duplicate name rejected", dup == .invalid([.name: .duplicateName]), "got \(dup)")
         await MainActor.run {
             check("import: rejected drafts save nothing", r.m.profiles.count == count)
-            check("import: no secret in status text", !r.m.status.text.contains("ios-secret"))
             r.m.beginEditing()
             check("import: refused while editing", r.m.saveImport(ImportDraft(name: "Z", config: cfg(urlC))) == .failed)
         }

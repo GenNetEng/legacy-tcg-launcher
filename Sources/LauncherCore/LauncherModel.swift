@@ -5,7 +5,7 @@ import Observation
 @MainActor @Observable
 public final class LauncherModel {
     public private(set) var profiles: [Profile] = []
-    public var selectedID: UUID?
+    public private(set) var selectedID: UUID?
     public private(set) var issues: [ProfileField: FieldIssue] = [:]
     public private(set) var status = StatusMessages.idle
     public private(set) var banner: String?
@@ -74,6 +74,7 @@ public final class LauncherModel {
     // MARK: lifecycle
 
     public func load() {
+        draft = nil; unsaved = []; returnSelection = nil; pristineName = nil; suggestable = []
         do { profiles = try store.list(); banner = nil }
         catch ProfileStoreError.corruptStore { profiles = []; banner = StatusMessages.corruptStoreBanner }
         catch { profiles = []; status = StatusMessages.store(error as? ProfileStoreError ?? .io) }
@@ -139,7 +140,7 @@ public final class LauncherModel {
         guard !profiles.contains(where: { $0.name == name }) else { return }
         var renamed = profiles[i]
         renamed.name = name
-        do { try store.update(renamed); profiles[i] = renamed } catch { report(error) }
+        do { try store.update(renamed); profiles[i] = renamed; revalidate() } catch { report(error) }
     }
 
     private func probeOne(_ id: UUID) async {

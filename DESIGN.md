@@ -34,7 +34,7 @@ Type: title 32 semibold (rounded system design stands in for Fredoka), body 13, 
 
 - **Button**: one height and radius. Variants: primary (filled primary, Play/Save/Import), secondary (outlined raised, Refresh/Cancel/Choose), ghost (text only, sidebar Import). Disabled = 40% opacity, Play disabled = outlined muted.
 - **Segmented control**: Paste / Choose file.
-- **Status dot**: circle online/starting/offline, diamond partial, hollow circle checking. Accessibility label carries the state word.
+- **Status dot**: circle online/starting/offline, diamond partial, hollow circle checking. The sidebar shows only the dot (owner-approved): color carries online/starting/offline there, shape distinguishes partial and checking; the state word is in the tooltip, the accessibility label and the Play tab. Open question: distinct shapes for starting and offline.
 - **Card**: surface, 1 pt border-strong, label caption over value.
 - **Field** (Edit tab and import Name only): 30 high, bg fill, border-strong, monospaced value, inline eye for secrets.
 

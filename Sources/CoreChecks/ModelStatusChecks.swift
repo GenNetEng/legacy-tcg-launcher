@@ -185,13 +185,20 @@ func runModelStatusChecks() async {
         let prober = FakeProber(), sleeper = FakeSleeper()
         prober.set(urlA, online); prober.set(urlB, starting); prober.set(urlC, starting); prober.hold(urlA)
         let (m, a, _) = try await makeModel(prober: prober, sleeper: sleeper)
+        prober.hold(urlC)
         let task = Task { await m.refreshStatuses() }
         _ = await until { prober.count(urlA) == 1 }
         await MainActor.run { saveEdit(m) { $0.config.versionURL = urlC } }
-        prober.release(urlA)
+        _ = await until { prober.count(urlC) == 1 }
+        prober.release(urlA) // old-URL result arrives while the new probe is still in flight
         await task.value
+        await MainActor.run {
+            check("stale: old-URL result is discarded while the new probe is in flight",
+                  m.statuses[a]?.state != .online, "got \(String(describing: m.statuses[a]))")
+        }
+        prober.release(urlC)
         await m.waitForProbes()
-        await MainActor.run { check("stale: old-URL result is discarded, new-URL probe lands", m.statuses[a] == starting, "got \(String(describing: m.statuses[a]))") }
+        await MainActor.run { check("stale: new-URL probe lands", m.statuses[a] == starting, "got \(String(describing: m.statuses[a]))") }
     } catch { check("stale: setup", false, "\(error)") }
 
     do {
