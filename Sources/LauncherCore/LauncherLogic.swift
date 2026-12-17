@@ -85,6 +85,9 @@ public enum ProfileOps {
         return rest[min(i, rest.count - 1)]
     }
 
+    /// `base`, or `base 2`, `base 3`… when taken (case-insensitive).
+    public static func uniqueName(_ base: String, existing: [String]) -> String { unique(base, existing) }
+
     private static func unique(_ base: String, _ existing: [String]) -> String {
         let taken = Set(existing.map { $0.lowercased() })
         if !taken.contains(base.lowercased()) { return base }

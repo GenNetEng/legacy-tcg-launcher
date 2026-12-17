@@ -1,6 +1,7 @@
 import Foundation
 import LauncherCore
 
+setvbuf(stdout, nil, _IOLBF, 0) // line-buffered so a hang shows the last check
 nonisolated(unsafe) var failures = 0
 nonisolated(unsafe) var passes = 0
 
@@ -495,6 +496,8 @@ do {
 
 await runServerProbeChecks()
 await runNetworkTransportChecks()
+await runModelStatusChecks()
+runProfileImportChecks()
 
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

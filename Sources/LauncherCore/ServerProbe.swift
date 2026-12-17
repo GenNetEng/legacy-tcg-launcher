@@ -43,7 +43,12 @@ public protocol ProbeTransport: Sendable {
     func tcpConnect(host: String, port: Int, timeout: TimeInterval) async -> Bool
 }
 
-public struct ServerProbe: Sendable {
+/// What the model needs from a prober; `ServerProbe` is the real one, tests use fakes.
+public protocol ServerProbing: Sendable {
+    func probe(versionURL: String, hostname: String) async -> ServerStatus
+}
+
+public struct ServerProbe: Sendable, ServerProbing {
     public static let gamePort = 39389
     public static let timeout: TimeInterval = 2
     public static let maxBytes = 64 * 1024

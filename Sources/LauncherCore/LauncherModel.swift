@@ -16,21 +16,35 @@ public final class LauncherModel {
     public private(set) var isLaunching = false
     /// Last profile applied this session (in memory only).
     public private(set) var lastAppliedID: UUID?
+    /// Latest probe result per profile id. Absent = never probed or invalidated.
+    public private(set) var statuses: [UUID: ServerStatus] = [:]
 
     private let store: ProfileStore
     private let settings: SettingsStore
     private let opener: AppOpening
     private let isGameRunning: @Sendable (GameBundle) -> Bool
+    private let prober: ServerProbing
+    private var pollTask: Task<Void, Never>?
+    private var editProbes: [UUID: Task<Void, Never>] = [:]
+    private let sleep: @Sendable (Duration) async throws -> Void
+    public let pollInterval: Duration
+    public nonisolated static let editDebounce: Duration = .milliseconds(600)
     /// Drafts not yet saved (invalid, or never valid). Persisted on the first valid edit.
     private var unsaved: Set<UUID> = []
 
     public init(directory: URL,
                 opener: AppOpening = NSWorkspaceOpener(),
-                isGameRunning: @escaping @Sendable (GameBundle) -> Bool = { BundleLocator.isRunning($0) }) {
+                isGameRunning: @escaping @Sendable (GameBundle) -> Bool = { BundleLocator.isRunning($0) },
+                prober: ServerProbing = ServerProbe(transport: NetworkProbeTransport()),
+                pollInterval: Duration = .seconds(30),
+                sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         store = ProfileStore(directory: directory)
         settings = SettingsStore(directory: directory)
         self.opener = opener
         self.isGameRunning = isGameRunning
+        self.prober = prober
+        self.pollInterval = pollInterval
+        self.sleep = sleep
         bundleURL = settings.bundleURL
     }
 
@@ -61,6 +75,80 @@ public final class LauncherModel {
         gameRunning = now
         if now { status = StatusMessages.gameRunning }
         else if status == StatusMessages.gameRunning { status = StatusMessages.idle }
+    }
+
+    // MARK: server status
+
+    private struct ProbeKey: Equatable, Sendable { var versionURL: String; var hostname: String }
+
+    private static func key(_ p: Profile) -> ProbeKey? {
+        let url = p.config.versionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = p.config.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        return url.isEmpty || host.isEmpty ? nil : ProbeKey(versionURL: url, hostname: host)
+    }
+
+    /// Probes every probeable profile concurrently and stores the results. A profile that changed or was
+    /// deleted while its probe was in flight keeps no result from the old values. Cancellation applies nothing.
+    public func refreshStatuses() async {
+        let targets = profiles.compactMap { p in unsaved.contains(p.id) ? nil : Self.key(p).map { (p.id, $0) } }
+        for (id, _) in targets where statuses[id] == nil { statuses[id] = ServerStatus(state: .checking) }
+        let prober = self.prober
+        // Results are applied as each probe finishes, so a slow server never delays the others.
+        await withTaskGroup(of: (UUID, ProbeKey, ServerStatus).self) { group in
+            for (id, key) in targets {
+                group.addTask { (id, key, await prober.probe(versionURL: key.versionURL, hostname: key.hostname)) }
+            }
+            for await (id, key, status) in group {
+                if Task.isCancelled { if statuses[id]?.state == .checking { statuses[id] = nil } }
+                else { apply(status, to: id, key: key) }
+            }
+        }
+    }
+
+    private func apply(_ status: ServerStatus, to id: UUID, key: ProbeKey) {
+        guard let p = profiles.first(where: { $0.id == id }), Self.key(p) == key else { return }
+        statuses[id] = status
+    }
+
+    private func probeOne(_ id: UUID) async {
+        guard !unsaved.contains(id), let p = profiles.first(where: { $0.id == id }), let key = Self.key(p) else { return }
+        if statuses[id] == nil { statuses[id] = ServerStatus(state: .checking) }
+        let status = await prober.probe(versionURL: key.versionURL, hostname: key.hostname)
+        guard !Task.isCancelled else { if statuses[id]?.state == .checking { statuses[id] = nil }; return }
+        apply(status, to: id, key: key)
+    }
+
+    /// Start (window active) or stop (inactive) the poll loop: probe now, then every `pollInterval`.
+    public func setActive(_ active: Bool) {
+        if active {
+            guard pollTask == nil else { return }
+            pollTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    guard let self else { return }
+                    await self.refreshStatuses()
+                    let sleep = self.sleep, interval = self.pollInterval
+                    do { try await sleep(interval) } catch { return }
+                }
+            }
+        } else {
+            pollTask?.cancel()
+            pollTask = nil
+        }
+    }
+
+    /// Waits for debounced edit-triggered probes (for tests).
+    public func waitForProbes() async {
+        for task in Array(editProbes.values) { await task.value }
+    }
+
+    private func scheduleProbe(_ id: UUID) {
+        editProbes[id]?.cancel()
+        editProbes[id] = Task { [weak self] in
+            guard let self else { return }
+            let sleep = self.sleep
+            do { try await sleep(Self.editDebounce) } catch { return }
+            await self.probeOne(id)
+        }
     }
 
     // MARK: bundle
@@ -117,6 +205,8 @@ public final class LauncherModel {
             do { try store.delete(id) } catch { report(error); return }
         }
         unsaved.remove(id)
+        statuses[id] = nil
+        editProbes.removeValue(forKey: id)?.cancel()
         let next = ProfileOps.selectionAfterDeleting(id, from: profiles.map(\.id))
         profiles.removeAll { $0.id == id }
         selectedID = next
@@ -126,7 +216,27 @@ public final class LauncherModel {
     /// Applies an edit in memory and autosaves when the result is valid.
     public func edit(_ id: UUID, _ change: (inout Profile) -> Void) {
         guard let i = profiles.firstIndex(where: { $0.id == id }) else { return }
+        let before = Self.key(profiles[i])
         change(&profiles[i])
+        defer {
+            let finalID = profiles[i].id
+            let keyChanged = Self.key(profiles[i]) != before
+            let moved = statuses[id]
+            if finalID != id {
+                // First save of a draft assigns a new id: carry the status and pending probe over.
+                statuses[id] = nil
+                editProbes.removeValue(forKey: id)?.cancel()
+            }
+            if keyChanged {
+                // URL or host changed: the old result no longer describes this profile.
+                statuses[finalID] = nil
+                scheduleProbe(finalID)
+            } else if finalID != id {
+                // An in-flight probe for the old id is dropped, so a carried "checking" would stick.
+                statuses[finalID] = moved?.state == .checking ? nil : moved
+                if statuses[finalID] == nil { scheduleProbe(finalID) }
+            }
+        }
         let p = profiles[i]
         revalidate()
         guard validNow(p) else { return }
