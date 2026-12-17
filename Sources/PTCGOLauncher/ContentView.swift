@@ -2,128 +2,261 @@ import AppKit
 import LauncherCore
 import SwiftUI
 
+private enum Tab { case play, edit }
+
 struct ContentView: View {
     @Bindable var model: LauncherModel
-    @State private var revealed: Set<ProfileField> = []
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var tab: Tab = .play
     @State private var confirmDelete = false
+    @State private var showImport = false
+    @State private var askLeave = false
+    @State private var pendingLeave: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Sidebar(model: model, confirmDelete: $confirmDelete)
-                    .frame(width: 190)
-                Divider()
-                Editor(model: model, revealed: $revealed)
+                Sidebar(model: model, confirmDelete: $confirmDelete, showImport: $showImport,
+                        select: { id in leaveEdit { model.select(id) } },
+                        add: { leaveEdit { model.addProfile(); tab = .edit } })
+                    .frame(width: 200)
+                Rectangle().fill(Color.hairline).frame(width: 1)
+                VStack(spacing: 0) {
+                    TabBar(model: model, tab: $tab, leaveEdit: leaveEdit)
+                    if model.selectedProfile == nil {
+                        EmptyState()
+                    } else if tab == .edit && model.isEditing {
+                        EditForm(model: model)
+                    } else {
+                        PlayHero(model: model)
+                    }
+                    BottomBar(model: model)
+                }
             }
-            Divider()
             StatusBar(model: model)
         }
+        .background(Color.bg)
+        .foregroundStyle(Color.textBody)
         .task {
             model.load()
+            model.setActive(scenePhase == .active)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 model.refreshRunning()
             }
         }
-        .onChange(of: model.selectedID) { old, _ in
-            // Reset on user switch only; a draft's id remap after first save keeps the reveal state.
-            if let old, model.profiles.contains(where: { $0.id == old }) { revealed = [] }
-        }
-        .confirmationDialog(
-            "Delete “\(model.selectedProfile?.name ?? "")”?",
-            isPresented: $confirmDelete, titleVisibility: .visible
-        ) {
+        .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active) }
+        .onChange(of: model.isEditing) { _, editing in if !editing { tab = .play } }
+        .sheet(isPresented: $showImport) { ImportSheet(model: model, onImported: { tab = .play }) }
+        .confirmationDialog("Delete “\(model.selectedProfile?.name ?? "")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { model.deleteSelected() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This removes the profile and its secrets from the launcher. The game is not changed.")
         }
+        .confirmationDialog("Save changes to “\(model.draft?.name ?? "")”?", isPresented: $askLeave, titleVisibility: .visible) {
+            Button("Save") { if model.commitEdit() { runPending() } }
+            Button("Discard", role: .destructive) { model.cancelEdit(); runPending() }
+            Button("Cancel", role: .cancel) { pendingLeave = nil }
+        } message: {
+            Text("You have unsaved changes.")
+        }
+    }
+
+    private func runPending() { let f = pendingLeave; pendingLeave = nil; f?() }
+
+    /// Runs `then` once the edit session is closed: silently if nothing changed, else after Save/Discard.
+    private func leaveEdit(_ then: @escaping () -> Void) {
+        guard model.isEditing else { then(); return }
+        if model.draft == model.profiles.first(where: { $0.id == model.draft?.id }) {
+            model.cancelEdit(); then()
+        } else {
+            pendingLeave = then; askLeave = true
+        }
     }
 }
+
+// MARK: sidebar
 
 private struct Sidebar: View {
     @Bindable var model: LauncherModel
     @Binding var confirmDelete: Bool
+    @Binding var showImport: Bool
+    let select: (UUID?) -> Void
+    let add: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            List(selection: Binding(get: { model.selectedID }, set: { model.select($0) })) {
-                ForEach(model.profiles) { p in
-                    HStack {
-                        Text(p.name).lineLimit(1)
-                        Spacer()
-                        if p.id == model.lastAppliedID {
-                            Text(model.gameRunning ? "● running" : "●")
-                                .font(.caption).foregroundStyle(.secondary)
-                                .accessibilityLabel(model.gameRunning ? "Running" : "Last applied")
+            Text("SERVERS").font(.system(size: 11)).tracking(0.9).foregroundStyle(Color.textMuted)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 6)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(model.profiles) { p in
+                        let selected = p.id == model.selectedID
+                        Button { select(p.id) } label: {
+                            HStack(spacing: 9) {
+                                StatusDot(presentation: presentation(p))
+                                Text(p.name).lineLimit(1).foregroundStyle(selected ? Color.textStrong : .textBody)
+                                Spacer(minLength: 4)
+                                if p.id == model.lastAppliedID {
+                                    Text(model.gameRunning ? "● running" : "●").font(.caption).foregroundStyle(Color.textMuted)
+                                        .accessibilityLabel(model.gameRunning ? "Running" : "Last applied")
+                                }
+                            }
+                            .padding(.horizontal, 11).padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(selected ? Color.raised : .clear)
+                            .overlay(alignment: .leading) { Rectangle().fill(selected ? Color.primaryTeal : .clear).frame(width: 3) }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                    .tag(p.id)
                 }
             }
-            Divider()
-            HStack(spacing: 4) {
-                Button { model.addProfile() } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("Add profile")
-                Button { model.duplicateSelected() } label: { Image(systemName: "plus.square.on.square") }
-                    .disabled(model.selectedProfile == nil || !model.issues.isEmpty)
-                    .accessibilityLabel("Duplicate profile")
-                Button { confirmDelete = true } label: { Image(systemName: "minus") }
-                    .disabled(model.selectedProfile == nil)
-                    .accessibilityLabel("Delete profile")
+            Rectangle().fill(Color.hairline).frame(height: 1)
+            HStack(spacing: 2) {
+                iconButton("plus", "Add profile", action: add)
+                iconButton("plus.square.on.square", "Duplicate profile", action: { model.duplicateSelected() })
+                    .disabled(model.selectedProfile == nil || model.isEditing)
+                iconButton("minus", "Delete profile", action: { confirmDelete = true })
+                    .disabled(model.selectedProfile == nil || model.isEditing)
                 Spacer()
+                Button { showImport = true } label: { Label("Import", systemImage: "square.and.arrow.down") }
+                    .buttonStyle(AppButtonStyle(kind: .ghost))
+                    .disabled(model.isEditing)
+                    .accessibilityLabel("Import cake.cfg")
             }
-            .buttonStyle(.borderless)
             .padding(6)
         }
+        .background(Color.surface)
+    }
+
+    private func presentation(_ p: Profile) -> ServerStatusPresentation {
+        ServerStatusPresentation(status: model.statuses[p.id], hostname: p.config.hostname, checkedAt: model.checkedAt[p.id], now: Date())
+    }
+
+    private func iconButton(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: name).frame(width: 28, height: 28) }
+            .buttonStyle(.plain).foregroundStyle(Color.textMuted).accessibilityLabel(label)
     }
 }
 
-private struct Editor: View {
-    @Bindable var model: LauncherModel
-    @Binding var revealed: Set<ProfileField>
+// MARK: tabs
 
-    private let secrets: Set<ProfileField> = [.iosAppSecret, .androidAppSecret, .windowsAppSecret, .macAppSecret]
+private struct TabBar: View {
+    @Bindable var model: LauncherModel
+    @Binding var tab: Tab
+    let leaveEdit: (@escaping () -> Void) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let banner = model.banner {
-                Text(banner)
-                    .font(.callout).foregroundStyle(.red)
-                    .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-            }
-            if let p = model.selectedProfile {
-                Text(p.name).font(.title2.bold())
-                ForEach(ProfileField.allCases, id: \.self) { field in
-                    FieldRow(model: model, profile: p, field: field,
-                             isSecret: secrets.contains(field), revealed: $revealed)
-                }
+        HStack(spacing: 26) {
+            tabButton("Play", .play) { leaveEdit { tab = .play } }
+            tabButton("Edit", .edit) { if !model.isEditing { model.beginEditing() }; tab = .edit }
+                .disabled(model.selectedProfile == nil)
+            Spacer()
+            if model.isEditing {
+                Button("Cancel") { model.cancelEdit(); tab = .play }.buttonStyle(AppButtonStyle(kind: .secondary))
+                Button("Save") { if model.commitEdit() { tab = .play } }
+                    .buttonStyle(AppButtonStyle(kind: .primary)).keyboardShortcut(.defaultAction)
+                    .disabled(!model.issues.isEmpty)
             } else {
-                Spacer()
-                Text("No profiles. Click + to add one.")
-                    .foregroundStyle(.secondary).frame(maxWidth: .infinity)
-            }
-            Spacer(minLength: 0)
-            Divider()
-            BundleRow(model: model)
-            HStack {
-                Spacer()
-                Button {
-                    Task { await model.play() }
-                } label: {
-                    Label("Play", systemImage: "play.fill").padding(.horizontal, 12)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.playBlocker != nil || model.isLaunching)
+                Button { Task { await model.refreshStatuses() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    .buttonStyle(AppButtonStyle(kind: .secondary)).disabled(model.selectedProfile == nil)
             }
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 24).frame(height: 48).background(Color.surface)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.hairline).frame(height: 1) }
+    }
+
+    private func tabButton(_ title: String, _ t: Tab, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 14)).foregroundStyle(tab == t ? Color.textStrong : .textMuted)
+                .frame(height: 48)
+                .overlay(alignment: .bottom) { Rectangle().fill(tab == t ? Color.primaryTeal : .clear).frame(height: 2) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(tab == t ? .isSelected : [])
     }
 }
+
+private struct EmptyState: View {
+    var body: some View {
+        ZStack { GridPaper(); Text("No profiles. Click + to add one.").foregroundStyle(Color.textMuted) }
+    }
+}
+
+// MARK: play tab
+
+private struct PlayHero: View {
+    @Bindable var model: LauncherModel
+
+    var body: some View {
+        if let p = model.selectedProfile {
+            TimelineView(.periodic(from: .now, by: 5)) { timeline in
+                let pres = ServerStatusPresentation(status: model.statuses[p.id], hostname: p.config.hostname,
+                                                    checkedAt: model.checkedAt[p.id], now: timeline.date)
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(p.name).font(.system(size: 32, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.textStrong).lineLimit(1)
+                    HStack(spacing: 8) {
+                        StatusDot(presentation: pres)
+                        Text(pres.label).fontWeight(.semibold)
+                        if pres.latencyText != "—" { Text("· \(pres.latencyText)") }
+                    }
+                    .foregroundStyle(Color.textStrong).padding(.horizontal, 12).frame(height: 26)
+                    .background(Capsule().fill(Color.bg.opacity(0.7)))
+                    .overlay(Capsule().strokeBorder(Color.hairlineStrong))
+                    .accessibilityElement(children: .ignore).accessibilityLabel(pres.accessibilityLabel)
+                    if let reason = pres.reasonText {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(reason).fontWeight(.semibold).foregroundStyle(Color.textStrong)
+                            Text("The server did not answer. Check the URL on the Edit tab, or Refresh.").foregroundStyle(Color.textMuted)
+                        }
+                        .padding(12).frame(maxWidth: 520, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.offlineRed.opacity(0.1)))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.offlineRed.opacity(0.5)))
+                    }
+                    if let banner = pres.bannerText { Text(banner).font(.system(size: 15)).frame(maxWidth: 520, alignment: .leading) }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 10) {
+                        InfoCard(title: "Server", value: pres.hostText, mono: true)
+                        InfoCard(title: "Game port", value: pres.portText)
+                        InfoCard(title: "Latency", value: pres.latencyText)
+                        InfoCard(title: "Last checked", value: pres.lastCheckedText)
+                    }
+                }
+                .padding(28)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(GridPaper())
+            }
+        }
+    }
+}
+
+private struct InfoCard: View {
+    let title: String
+    let value: String
+    var mono = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: 11)).foregroundStyle(Color.textMuted)
+            Text(value).font(.system(size: 14, weight: .semibold, design: mono ? .monospaced : .default))
+                .foregroundStyle(Color.textStrong).lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.surface.opacity(0.85)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.hairlineStrong))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: edit tab
+
+private let secretFields: Set<ProfileField> = [.iosAppSecret, .androidAppSecret, .windowsAppSecret, .macAppSecret]
 
 private func keyPath(_ f: ProfileField) -> WritableKeyPath<Profile, String> {
     switch f {
@@ -138,69 +271,101 @@ private func keyPath(_ f: ProfileField) -> WritableKeyPath<Profile, String> {
     }
 }
 
-private struct FieldRow: View {
+private struct EditForm: View {
     @Bindable var model: LauncherModel
-    let profile: Profile
-    let field: ProfileField
-    let isSecret: Bool
-    @Binding var revealed: Set<ProfileField>
-
-    private var text: Binding<String> {
-        let id = profile.id, kp = keyPath(field)
-        return Binding(get: { model.profiles.first { $0.id == id }?[keyPath: kp] ?? "" },
-                       set: { v in model.edit(id) { $0[keyPath: kp] = v } })
-    }
-    private var label: String { field.displayName }
+    @State private var revealed: Set<ProfileField> = []
 
     var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 9) {
+                if let banner = model.banner {
+                    Text(banner).foregroundStyle(Color.offlineRed).padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.offlineRed.opacity(0.1)))
+                }
+                Text("Editing. Changes apply when you press Save. Play is disabled meanwhile.")
+                    .foregroundStyle(Color(hex: 0xE8D88A)).padding(.horizontal, 10).padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.warnYellow.opacity(0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.warnYellow.opacity(0.35)))
+                row(.name, label: "Name")
+                row(.versionURL, label: "Server URL")
+                Text("ADVANCED").font(.system(size: 11)).tracking(0.9).foregroundStyle(Color.textMuted).padding(.top, 6)
+                row(.hostname, label: "Hostname")
+                row(.assetURL, label: "Asset URL")
+                row(.iosAppSecret, label: "iOS secret")
+                row(.androidAppSecret, label: "Android secret")
+                row(.windowsAppSecret, label: "Windows secret")
+                row(.macAppSecret, label: "macOS secret")
+            }
+            .padding(.horizontal, 28).padding(.vertical, 22)
+        }
+        .background(Color.bg)
+        .onChange(of: model.selectedID) { _, _ in revealed = [] }
+    }
+
+    private func row(_ field: ProfileField, label: String) -> some View {
+        let kp = keyPath(field)
+        let text = Binding<String>(get: { model.draft?[keyPath: kp] ?? "" }, set: { v in model.updateDraft { $0[keyPath: kp] = v } })
         let issue = model.issues[field]
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(label).foregroundStyle(.secondary)
-                    .frame(width: 130, alignment: .trailing)
-                Group {
-                    if isSecret && !revealed.contains(field) {
-                        SecureField(label, text: text)
-                    } else {
-                        TextField(label, text: text).font(.system(.body, design: .monospaced))
+        let secret = secretFields.contains(field)
+        let shown = revealed.contains(field)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 12) {
+                Text(label).foregroundStyle(Color.textMuted).frame(width: 120, alignment: .trailing)
+                HStack(spacing: 6) {
+                    Group {
+                        if secret && !shown { SecureField(label, text: text) }
+                        else { TextField(label, text: text).font(.system(size: 12, design: .monospaced)) }
+                    }
+                    .labelsHidden().accessibilityLabel(label)
+                    if secret {
+                        Button { if shown { revealed.remove(field) } else { revealed.insert(field) } }
+                            label: { Image(systemName: shown ? "eye.slash" : "eye") }
+                            .buttonStyle(.plain).foregroundStyle(Color.textMuted)
+                            .accessibilityLabel(shown ? "Hide \(label)" : "Reveal \(label)")
                     }
                 }
-                .labelsHidden()
-                .textFieldStyle(.roundedBorder)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(issue == nil ? .clear : .red, lineWidth: 1.5))
-                .accessibilityLabel(label)
-                if isSecret {
-                    Button {
-                        if revealed.contains(field) { revealed.remove(field) } else { revealed.insert(field) }
-                    } label: { Image(systemName: revealed.contains(field) ? "eye.slash" : "eye") }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(revealed.contains(field) ? "Hide \(label)" : "Reveal \(label)")
-                }
+                .fieldChrome(invalid: issue != nil)
             }
-            if let issue {
-                Text(issue.message).font(.caption).foregroundStyle(.red).padding(.leading, 138)
-            }
+            if let issue { Text(issue.message).font(.caption).foregroundStyle(Color.offlineRed).padding(.leading, 132) }
         }
     }
 }
 
-private struct BundleRow: View {
+// MARK: bottom bar + status bar
+
+private struct BottomBar: View {
     @Bindable var model: LauncherModel
 
     var body: some View {
-        HStack {
-            Text("Bundle").foregroundStyle(.secondary).frame(width: 130, alignment: .trailing)
-            Text(model.bundleURL.path)
-                .font(.system(.caption, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                .padding(.horizontal, 6).padding(.vertical, 4)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(model.bundle == nil ? .red : .secondary.opacity(0.4)))
-            Button("Choose…") { choose() }
-            if model.bundle != nil {
-                Label("valid", systemImage: "checkmark").foregroundStyle(.green).font(.callout)
-            } else {
-                Label("invalid", systemImage: "xmark").foregroundStyle(.red).font(.callout)
+        ZStack {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(model.bundleURL.lastPathComponent).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.textStrong)
+                        .lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 6) {
+                        if model.bundle != nil { Text("✓ valid").foregroundStyle(Color.textMuted) }
+                        else { Label("invalid", systemImage: "xmark").foregroundStyle(Color.offlineRed) }
+                        Button("Change") { choose() }.buttonStyle(.plain).foregroundStyle(Color.primaryHi).disabled(model.isEditing)
+                    }
+                    .font(.system(size: 11))
+                }
+                .frame(width: 230, alignment: .leading)
+                Spacer()
             }
+            Button { Task { await model.play() } } label: {
+                VStack(spacing: 1) {
+                    Text("PLAY").font(.system(size: 16, weight: .bold)).tracking(1.6)
+                    Text(model.isEditing ? "disabled while editing" : (model.selectedProfile?.name ?? "")).font(.system(size: 10)).opacity(0.75)
+                }
+            }
+            .buttonStyle(PlayButtonStyle())
+            .keyboardShortcut(.defaultAction)
+            .disabled(model.playBlocker != nil || model.isLaunching)
+            .accessibilityLabel("Play")
         }
+        .padding(.horizontal, 24).frame(height: 84).background(Color.surface)
+        .overlay(alignment: .top) { Rectangle().fill(Color.hairline).frame(height: 1) }
     }
 
     private func choose() {
@@ -219,20 +384,19 @@ private struct StatusBar: View {
 
     var body: some View {
         HStack {
-            Text(model.status.text)
-                .foregroundStyle(model.status.kind == .error ? .red : .primary)
-                .lineLimit(2)
+            Text(model.status.text).foregroundStyle(model.status.kind == .error ? Color.offlineRed : .textBody).lineLimit(2)
             if model.status.offersAppManagementSettings {
                 Button("Open System Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles") {
                         NSWorkspace.shared.open(url)
                     }
                 }
+                .buttonStyle(AppButtonStyle(kind: .secondary))
             }
             Spacer()
         }
-        .font(.callout)
-        .padding(.horizontal, 14).padding(.vertical, 6)
-        .background(.bar)
+        .font(.callout).padding(.horizontal, 14).padding(.vertical, 6)
+        .background(Color.surface)
+        .overlay(alignment: .top) { Rectangle().fill(Color.hairline).frame(height: 1) }
     }
 }

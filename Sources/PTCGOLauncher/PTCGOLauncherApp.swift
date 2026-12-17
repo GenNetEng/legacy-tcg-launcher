@@ -26,8 +26,9 @@ struct PTCGOLauncherApp: App {
     var body: some Scene {
         Window("GenNetEng's Legacy TCG Launcher", id: "main") {
             ContentView(model: model)
-                .frame(minWidth: 640, minHeight: 440)
+                .frame(minWidth: 760, minHeight: 520)
+                .preferredColorScheme(.dark)
         }
-        .defaultSize(width: 760, height: 520)
+        .defaultSize(width: 900, height: 600)
     }
 }
