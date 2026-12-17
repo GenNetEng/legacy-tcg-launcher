@@ -131,7 +131,7 @@ func runServerProbeChecks() async {
     do {
         let (_, t) = await probe(["/health": .reply(status: 200, body: readyBody), "/motd.json": .fail])
         check("probe: only GETs health and motd.json",
-              Set(t.requested.map(\.path)) == ["/health", "/motd.json"], "requested \(t.requested.map(\.path))")
+              Set(t.requested.map(\.path)) == ["/health", "/motd.json", "/patch/manifest.json"], "requested \(t.requested.map(\.path))")
     }
 
     // MARK: banner and name

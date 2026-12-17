@@ -497,6 +497,7 @@ do {
 } catch { check("model: corrupt setup", false, "\(error)") }
 
 await runServerProbeChecks()
+await runClientVersionChecks()
 await runNetworkTransportChecks()
 await runModelStatusChecks()
 runProfileImportChecks()
