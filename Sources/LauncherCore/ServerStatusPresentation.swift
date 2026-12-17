@@ -1,6 +1,6 @@
 import Foundation
 
-public enum StatusSymbol: Equatable, Sendable { case circle, diamond, hollow }
+public enum StatusSymbol: Equatable, Sendable { case circle, halfCircle, diamond, cross, hollow }
 public enum StatusTint: Equatable, Sendable { case online, warning, offline, neutral }
 
 /// Everything the Play tab and sidebar show about a server, as plain values. No UI types.
@@ -33,13 +33,13 @@ public struct ServerStatusPresentation: Equatable, Sendable {
             label = "Online"; symbol = .circle; tint = .online; portText = "\(port) · open"
             accessibilityLabel = status?.latencyMs.map { "Server online, \($0) milliseconds" } ?? "Server online"
         case .starting:
-            label = "Starting"; symbol = .circle; tint = .warning; portText = "unknown"
+            label = "Starting"; symbol = .halfCircle; tint = .warning; portText = "unknown"
             accessibilityLabel = "Server starting"
         case .partial:
             label = "No game port"; symbol = .diamond; tint = .warning; portText = "\(port) · closed"
             accessibilityLabel = "Server reachable, game port closed"
         case .offline:
-            label = "Offline"; symbol = .circle; tint = .offline; portText = "unknown"
+            label = "Offline"; symbol = .cross; tint = .offline; portText = "unknown"
             accessibilityLabel = reasonText.map { "Server offline, \($0.lowercased())" } ?? "Server offline"
         case .checking:
             label = "Checking…"; symbol = .hollow; tint = .neutral; portText = "…"

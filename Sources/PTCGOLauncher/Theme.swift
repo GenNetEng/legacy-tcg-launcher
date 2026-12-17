@@ -42,6 +42,16 @@ struct StatusDot: View {
         Group {
             switch presentation.symbol {
             case .circle: Circle().fill(presentation.tint.color)
+            case .halfCircle:
+                ZStack {
+                    Circle().strokeBorder(presentation.tint.color, lineWidth: 1.5)
+                    HalfDisc().fill(presentation.tint.color)
+                }
+            case .cross:
+                ZStack {
+                    Circle().fill(presentation.tint.color)
+                    Image(systemName: "xmark").font(.system(size: 6, weight: .black)).foregroundStyle(Color.bg)
+                }
             case .diamond: RoundedRectangle(cornerRadius: 2).fill(presentation.tint.color).rotationEffect(.degrees(45)).scaleEffect(0.85)
             case .hollow: Circle().strokeBorder(presentation.tint.color, lineWidth: 1.5)
             }
@@ -49,6 +59,17 @@ struct StatusDot: View {
         .frame(width: size, height: size)
         .accessibilityElement()
         .accessibilityLabel(presentation.accessibilityLabel)
+    }
+}
+
+/// Left half of a disc: the "starting" dot.
+struct HalfDisc: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        p.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: true)
+        p.closeSubpath()
+        return p
     }
 }
 

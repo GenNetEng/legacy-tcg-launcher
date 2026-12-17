@@ -336,18 +336,20 @@ private func runPresentationChecks() {
     check("present: last checked + banner", on.lastCheckedText == "12 s ago" && on.bannerText == "Welcome to Local test!", on.lastCheckedText)
 
     let st = pres(ServerStatus(state: .starting, latencyMs: 9))
-    check("present: starting", st.label == "Starting" && st.symbol == .circle && st.tint == .warning && st.portText == "unknown"
+    check("present: starting", st.label == "Starting" && st.symbol == .halfCircle && st.tint == .warning && st.portText == "unknown"
           && st.latencyText == "9 ms" && st.accessibilityLabel == "Server starting")
     let pa = pres(ServerStatus(state: .partial, latencyMs: 7))
     check("present: partial uses a diamond and says port closed", pa.label == "No game port" && pa.symbol == .diamond
           && pa.tint == .warning && pa.portText == "39389 · closed" && pa.accessibilityLabel == "Server reachable, game port closed")
     let off = pres(ServerStatus(state: .offline, reason: "Timed out after 2 s"))
-    check("present: offline with reason", off.label == "Offline" && off.tint == .offline && off.latencyText == "—"
+    check("present: offline with reason", off.label == "Offline" && off.symbol == .cross && off.tint == .offline && off.latencyText == "—"
           && off.portText == "unknown" && off.reasonText == "Timed out after 2 s"
           && off.accessibilityLabel == "Server offline, timed out after 2 s", off.accessibilityLabel)
     check("present: online has no reason", on.reasonText == nil)
     check("present: reason is capitalized for display", pres(ServerStatus(state: .offline, reason: "unreachable")).reasonText == "Unreachable"
           && pres(ServerStatus(state: .offline, reason: "blocked URL")).reasonText == "Blocked URL")
+    check("present: every state has its own symbol",
+          Set([on.symbol, st.symbol, pa.symbol, off.symbol, pres(ServerStatus(state: .checking)).symbol]).count == 5)
     let ch = pres(ServerStatus(state: .checking))
     check("present: checking is hollow", ch.label == "Checking…" && ch.symbol == .hollow && ch.tint == .neutral
           && ch.accessibilityLabel == "Checking server")
