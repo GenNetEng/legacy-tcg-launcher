@@ -90,7 +90,7 @@ public final class LauncherModel {
     /// Probes every probeable profile concurrently and stores the results. A profile that changed or was
     /// deleted while its probe was in flight keeps no result from the old values. Cancellation applies nothing.
     public func refreshStatuses() async {
-        let targets = profiles.compactMap { p in Self.key(p).map { (p.id, $0) } }
+        let targets = profiles.compactMap { p in unsaved.contains(p.id) ? nil : Self.key(p).map { (p.id, $0) } }
         for (id, _) in targets where statuses[id] == nil { statuses[id] = ServerStatus(state: .checking) }
         let prober = self.prober
         // Results are applied as each probe finishes, so a slow server never delays the others.
@@ -111,7 +111,7 @@ public final class LauncherModel {
     }
 
     private func probeOne(_ id: UUID) async {
-        guard let p = profiles.first(where: { $0.id == id }), let key = Self.key(p) else { return }
+        guard !unsaved.contains(id), let p = profiles.first(where: { $0.id == id }), let key = Self.key(p) else { return }
         if statuses[id] == nil { statuses[id] = ServerStatus(state: .checking) }
         let status = await prober.probe(versionURL: key.versionURL, hostname: key.hostname)
         guard !Task.isCancelled else { if statuses[id]?.state == .checking { statuses[id] = nil }; return }
@@ -219,12 +219,22 @@ public final class LauncherModel {
         let before = Self.key(profiles[i])
         change(&profiles[i])
         defer {
-            // URL or host changed: the old result no longer describes this profile.
-            if Self.key(profiles[i]) != before {
-                let finalID = profiles[i].id
+            let finalID = profiles[i].id
+            let keyChanged = Self.key(profiles[i]) != before
+            let moved = statuses[id]
+            if finalID != id {
+                // First save of a draft assigns a new id: carry the status and pending probe over.
                 statuses[id] = nil
+                editProbes.removeValue(forKey: id)?.cancel()
+            }
+            if keyChanged {
+                // URL or host changed: the old result no longer describes this profile.
                 statuses[finalID] = nil
                 scheduleProbe(finalID)
+            } else if finalID != id {
+                // An in-flight probe for the old id is dropped, so a carried "checking" would stick.
+                statuses[finalID] = moved?.state == .checking ? nil : moved
+                if statuses[finalID] == nil { scheduleProbe(finalID) }
             }
         }
         let p = profiles[i]

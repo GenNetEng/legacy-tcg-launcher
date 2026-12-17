@@ -65,7 +65,8 @@ func runProfileImportChecks() {
     importError("import: missing key rejected", lines.filter { !$0.hasPrefix("assetURL=") }.joined(separator: "\n"), .missingKey("assetURL"))
     importError("import: duplicate key rejected", importCfg + "\nhostname=other", .duplicateKey("hostname"))
     importError("import: unknown key rejected", importCfg + "\nextra=1", .unknownKey("extra"))
-    importError("import: malformed line rejected", importCfg + "\nnoequals", .malformedLine(number: 8, text: "noequals"))
+    importError("import: malformed line rejected", importCfg + "\nnoequals", .malformedLine(number: 8, text: ""))
+    importError("import: malformed line text is redacted (may be a secret)", importCfg + "\nhunter2-secret", .malformedLine(number: 8, text: ""))
     importError("import: empty value rejected", importCfg.replacingOccurrences(of: "hostname=game.example", with: "hostname="), .emptyValue("hostname"))
     importError("import: interior blank line rejected with its line number",
                 lines[0...2].joined(separator: "\n") + "\n\n" + lines[3...].joined(separator: "\n"),
@@ -78,6 +79,15 @@ func runProfileImportChecks() {
         _ = try ProfileImport.draft(from: " \n\r\n ", existingNames: [])
         check("import: whitespace-only input rejected", false, "no error thrown")
     } catch { check("import: whitespace-only input rejected", error is CakeConfigError, "got \(error)") }
+
+    do {
+        let d = try ProfileImport.draft(from: "\u{FEFF}" + importCfg, existingNames: [])
+        check("import: UTF-8 BOM tolerated", d.config == expected)
+        let long = try ProfileImport.draft(from: importCfg, existingNames: [], suggestedName: String(repeating: "x", count: 500))
+        check("import: suggested name length capped", long.name.count == ProfileImport.maxNameLength, "got \(long.name.count)")
+        let ctl = try ProfileImport.draft(from: importCfg, existingNames: [], suggestedName: "Fo\u{7}o\u{202E}")
+        check("import: control characters stripped from name", !ctl.name.unicodeScalars.contains("\u{7}") && ctl.name.hasPrefix("Foo"), "got \(ctl.name.debugDescription)")
+    } catch { check("import: BOM/length/control", false, "\(error)") }
 
     do {
         let d = try ProfileImport.draft(from: importCfg, existingNames: ["Game.Example"])

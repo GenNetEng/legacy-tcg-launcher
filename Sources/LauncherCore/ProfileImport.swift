@@ -10,15 +10,24 @@ public struct ImportDraft: Equatable, Sendable {
 /// Leniency over `CakeConfig.parse`: any line ending (LF, CRLF, CR), whitespace around lines,
 /// and blank lines before/after the content. Blank lines inside the content stay an error.
 public enum ProfileImport {
-    /// Throws the existing `CakeConfigError`s. Their `text` payload can contain a secret: do not display it.
+    public static let maxNameLength = 100
+
+    /// Throws the existing `CakeConfigError`s. `malformedLine.text` is always redacted to "" (the line may hold a secret).
     public static func draft(from text: String, existingNames: [String], suggestedName: String? = nil) throws -> ImportDraft {
-        let config = try CakeConfig.parse(normalize(text))
+        let config: CakeConfig
+        do { config = try CakeConfig.parse(normalize(text)) }
+        catch CakeConfigError.malformedLine(let number, _) {
+            // The offending line may be a pasted secret: keep the line number, drop the text.
+            throw CakeConfigError.malformedLine(number: number, text: "")
+        }
         try config.validate()
         let base = singleLine(suggestedName) ?? singleLine(config.hostname) ?? "Imported profile"
         return ImportDraft(name: ProfileOps.uniqueName(base, existing: existingNames), config: config)
     }
 
     private static func normalize(_ text: String) -> String {
+        var text = text
+        if text.unicodeScalars.first == "\u{FEFF}" { text.unicodeScalars.removeFirst() } // UTF-8 BOM from some editors
         let unified = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let lines = unified.split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -29,7 +38,9 @@ public enum ProfileImport {
     private static func singleLine(_ s: String?) -> String? {
         guard let s else { return nil }
         let parts = s.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let joined = parts.joined(separator: " ")
+        var joined = parts.joined(separator: " ").unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+            .reduce(into: "") { $0.unicodeScalars.append($1) }
+        if joined.count > maxNameLength { joined = String(joined.prefix(maxNameLength)).trimmingCharacters(in: .whitespaces) }
         return joined.isEmpty ? nil : joined
     }
 }

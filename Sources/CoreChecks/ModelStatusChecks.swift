@@ -248,4 +248,34 @@ func runModelStatusChecks() async {
                   "calls \(prober.calls)")
         }
     } catch { check("draft: setup", false, "\(error)") }
+
+    do {
+        // unsaved invalid draft is never probed; first save carries the status to the new id
+        let prober = FakeProber(), sleeper = FakeSleeper()
+        prober.set(urlA, online); prober.set(urlB, starting); prober.set(urlC, starting)
+        let (m, _, _) = try await makeModel(prober: prober, sleeper: sleeper)
+        let draft = await MainActor.run { () -> UUID in
+            m.addProfile()
+            let id = m.selectedID!
+            m.edit(id) { $0.name = ""; $0.config = cfg(urlC) } // key set, name invalid -> stays unsaved
+            return id
+        }
+        _ = await until { sleeper.pending == 1 }
+        sleeper.releaseAll()
+        await m.waitForProbes()
+        await m.refreshStatuses()
+        check("draft: invalid unsaved draft is not probed (debounce or poll)", prober.count(urlC) == 0, "calls \(prober.count(urlC))")
+        let saved = await MainActor.run { () -> UUID in
+            m.edit(draft) { $0.name = "Saved draft" } // valid now: saved, new id, key unchanged
+            return m.selectedID!
+        }
+        check("draft: first save assigns a new id", saved != draft)
+        _ = await until { sleeper.pending == 1 }
+        sleeper.releaseAll()
+        await m.waitForProbes()
+        await MainActor.run {
+            check("draft: status lands on the saved profile's id", m.statuses[saved] == starting && m.statuses[draft] == nil,
+                  "got \(m.statuses)")
+        }
+    } catch { check("draft2: setup", false, "\(error)") }
 }
