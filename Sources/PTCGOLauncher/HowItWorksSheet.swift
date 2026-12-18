@@ -12,7 +12,7 @@ struct HowItWorksSheet: View {
                 ForEach(AppInfo.howItWorks, id: \.title) { row in
                     GridRow {
                         Text(row.title).foregroundStyle(Color.textMuted).frame(width: 84, alignment: .trailing)
-                        Text(row.text).foregroundStyle(Color.textStrong).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                        styled(row.text).foregroundStyle(Color.textStrong).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
                     }
                     .accessibilityElement(children: .combine)
@@ -20,10 +20,25 @@ struct HowItWorksSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }.buttonStyle(AppButtonStyle(kind: .primary))
-                    .keyboardShortcut(.defaultAction).keyboardShortcut(.cancelAction)
+                Button("Done") { dismiss() }.buttonStyle(AppButtonStyle(kind: .primary)).keyboardShortcut(.defaultAction)
             }
         }
+        .onExitCommand { dismiss() } // Escape
         .font(.system(size: 12.5)).padding(18).frame(width: 520).background(Color.surface).preferredColorScheme(.dark)
+    }
+
+    /// File names (cake.cfg.orig first, so it is not split by cake.cfg) in monospace, as in the approved layout.
+    private func styled(_ text: String) -> Text {
+        var out = Text("")
+        var rest = Substring(text)
+        while !rest.isEmpty {
+            let hit = ["cake.cfg.orig", "cake.cfg"].compactMap { name in rest.range(of: name).map { (name, $0) } }
+                .min { $0.1.lowerBound < $1.1.lowerBound }
+            guard let (name, range) = hit else { out = out + Text(String(rest)); break }
+            out = out + Text(String(rest[..<range.lowerBound]))
+                + Text(name).font(.system(size: 12, design: .monospaced)).foregroundColor(Color(hex: 0xE8D88A))
+            rest = rest[range.upperBound...]
+        }
+        return out
     }
 }
