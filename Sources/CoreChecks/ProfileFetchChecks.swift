@@ -113,7 +113,7 @@ func runProfileFetchChecks() async {
     let cases: [Result<ImportDraft, ProfileFetchError>] = [
         mal, down, bin, big, nf, rd,
         await run(.body(status: 200, withSecrets)).0,
-        await run(.body(status: 200, Data(fetchCfg.replacingOccurrences(of: "hostname=game.example\n", with: "").utf8))).0,
+        await run(.body(status: 200, Data(fetchCfg.replacingOccurrences(of: "\nassetURL=https://assets.example/", with: "").utf8))).0,
     ]
     var leaked = false
     var failuresSeen = 0
