@@ -503,6 +503,8 @@ await runNetworkTransportChecks()
 await runModelStatusChecks()
 runProfileImportChecks()
 await runEditSessionChecks()
+await runProfileFetchChecks()
+await runProfileURLImportChecks()
 
 print("\n\(passes) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
