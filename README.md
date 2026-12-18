@@ -6,6 +6,18 @@ An unofficial macOS launcher with switchable server profiles for the `cake.cfg` 
 
 This is an unofficial, fan-made launcher for macOS only. It is not affiliated with, endorsed by, or sponsored by The Pokémon Company International, The Pokémon Company, Nintendo, Creatures Inc., or GAME FREAK. Pokémon and Pokémon Trading Card Game Online are trademarks of their respective owners. This project does not include, distribute, or modify the game client other than the server settings in `cake.cfg` of your own installation. You must supply your own copy of the game.
 
+## Install from a release
+
+Releases are beta builds for testers: expect rough edges and report problems as GitHub issues.
+
+Download `PTCGOLauncher-<version>-macos-arm64.zip` from the repository's Releases page and unzip it. Requires Apple silicon and macOS 14 or newer. The app is ad-hoc signed and not notarized, so macOS blocks the first launch: right-click the app and choose Open, or run:
+
+```
+xattr -dr com.apple.quarantine PTCGOLauncher.app
+```
+
+Check the download against the `.sha256` file on the release page: `shasum -a 256 PTCGOLauncher-<version>-macos-arm64.zip`.
+
 ## Build the app
 
 ```
