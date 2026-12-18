@@ -1,0 +1,44 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>SparkLab launcher icon: fanned card chip</title>
+<style>
+body{margin:0;padding:26px 30px;background:#0d1210;color:#c4d1cc;font:14px -apple-system,Helvetica,sans-serif;width:1240px}
+h1{font-size:20px;color:#e4ede8;margin:0 0 4px}p.sub{margin:0 0 20px;color:#8fa39b}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{background:#131a16;border:1px solid #2a3730;border-radius:10px;padding:14px}
+.card h2{font-size:15px;color:#e4ede8;margin:0 0 2px}.card p{margin:0 0 10px;color:#8fa39b;font-size:12.5px;min-height:34px}
+.big{display:flex;justify-content:center;margin-bottom:10px}
+.sz{display:flex;align-items:flex-end;gap:12px;padding:8px 10px;border-radius:8px;margin-top:6px}
+.dk{background:#1b1f1d}.lt{background:#e9ecea}
+.sz span{font-size:10px;display:block;text-align:center;margin-top:2px;color:#7d8f88}.lt span{color:#555}
+.sz>div{text-align:center}
+</style></head><body>
+<h1>Launcher icon: fanned card chip, 3 takes</h1>
+<p class="sub">Chip package with copper traces, cards fanned on the die. Card backs carry the SparkLab steel-and-copper coil mark. No lettering, no game imagery.</p>
+<div class="grid" id="g"></div>
+<script>
+const T='#5a9e8a',T2='#6fb39f',S='#aebfb8',S2='#7d918a',CU='#c98a5a',D='#0f1713';
+function rays(a,r1,r2,w,col,cx=50,cy=34){return a.map(d=>{const c=Math.cos(d*Math.PI/180),s=Math.sin(d*Math.PI/180);return `<line x1="${cx+r1*c}" y1="${cy-r1*s}" x2="${cx+r2*c}" y2="${cy-r2*s}" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`}).join('')}
+const tile=(i,id,bg)=>`<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg||'#16201b'}"/><stop offset="1" stop-color="#0a0e0c"/></linearGradient></defs><rect x="2" y="2" width="96" height="96" rx="22" fill="url(#g${id})" stroke="#2a3730" stroke-width="1.5"/>${i}</svg>`;
+const mini=(cx,cy,s)=>`<g transform="translate(${cx} ${cy}) scale(${s}) translate(-50 -50)">${rays([210,250,290,330,180,0],14,22,4,T,50,40)}<circle cx="50" cy="40" r="8" fill="none" stroke="${S}" stroke-width="4.4"/><rect x="46" y="49" width="8" height="26" fill="${S2}"/><rect x="42" y="56" width="16" height="5" rx="2.5" fill="${CU}"/><rect x="42" y="65" width="16" height="5" rx="2.5" fill="${CU}"/></g>`;
+
+// card back, local coords: card is 24w x 34h centered at 0,0
+const back=(w=24,h=34,detail=true)=>`<rect x="${-w/2}" y="${-h/2}" width="${w}" height="${h}" rx="3.6" fill="#101814" stroke="${S}" stroke-width="2.2"/><rect x="${-w/2+2.6}" y="${-h/2+2.6}" width="${w-5.2}" height="${h-5.2}" rx="2" fill="none" stroke="${CU}" stroke-width="1.2"/>`+
+ (detail?`<g transform="translate(0 1) scale(.2) translate(-50 -50)">${rays([210,250,290,330,180,0],14,23,5,T,50,34)}<circle cx="50" cy="34" r="8.5" fill="none" stroke="${S}" stroke-width="5.4"/><rect x="45.5" y="44" width="9" height="34" fill="${S2}"/><rect x="40" y="52" width="20" height="6.5" rx="3" fill="${CU}"/><rect x="40" y="64" width="20" height="6.5" rx="3" fill="${CU}"/><rect x="34" y="78" width="32" height="5" rx="2.5" fill="${S}"/></g>`:`<circle cx="0" cy="-3" r="3.4" fill="${CU}"/><rect x="-1.4" y="0" width="2.8" height="9" fill="${S2}"/>`);
+const fan=(angles,pivotY,dx,scale)=>angles.map(a=>`<g transform="translate(50 ${pivotY}) rotate(${a}) translate(0 ${-dx}) scale(${scale})">${back()}</g>`).join('');
+const pins=`<g stroke="${CU}" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+ <path d="M34 22 V13 H25 L19 7 M50 22 V6 M66 22 V13 H75 L81 7"/>
+ <path d="M34 78 V87 H25 L19 93 M50 78 V94 M66 78 V87 H75 L81 93"/>
+ <path d="M22 36 H12 L6 30 M22 50 H6 M22 64 H12 L6 70 M78 36 H88 L94 30 M78 50 H94 M78 64 H88 L94 70"/></g>`;
+const pinsL=(n)=>{let o='';const ys=[30,40,50,60,70];for(const y of ys){o+=`<rect x="8" y="${y-2}" width="16" height="4" rx="2" fill="${CU}"/><rect x="76" y="${y-2}" width="16" height="4" rx="2" fill="${CU}"/>`}
+ for(const x of [30,40,50,60,70]){o+=`<rect x="${x-2}" y="8" width="4" height="16" rx="2" fill="${CU}"/><rect x="${x-2}" y="76" width="4" height="16" rx="2" fill="${CU}"/>`}return o};
+const V={
+notch:id=>tile(`${pinsL()}<rect x="22" y="22" width="56" height="56" rx="6" fill="#131a16" stroke="${S}" stroke-width="3.2"/><path d="M22 34 A12 12 0 0 0 34 22" fill="none"/><circle cx="29" cy="29" r="2.6" fill="${CU}"/><g>${fan([-30,0,30],88,30,1.22)}</g>`,id),
+rrect:id=>tile(`${pinsL()}<rect x="21" y="21" width="58" height="58" rx="14" fill="#131a16" stroke="${S}" stroke-width="3.2"/><rect x="28" y="28" width="44" height="44" rx="9" fill="none" stroke="${S2}" stroke-width="1.6"/><g>${fan([-30,0,30],88,30,1.22)}</g>`,id),
+traces:id=>tile(`<g stroke="${CU}" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M30 24 V14 H18 L11 7 M50 24 V6 M70 24 V14 H82 L89 7 M30 76 V86 H18 L11 93 M50 76 V94 M70 76 V86 H82 L89 93 M24 38 H12 L6 32 M24 62 H12 L6 68 M76 38 H88 L94 32 M76 62 H88 L94 68"/></g><g fill="${CU}"><circle cx="11" cy="7" r="2.6"/><circle cx="50" cy="6" r="2.6"/><circle cx="89" cy="7" r="2.6"/><circle cx="11" cy="93" r="2.6"/><circle cx="50" cy="94" r="2.6"/><circle cx="89" cy="93" r="2.6"/><circle cx="6" cy="32" r="2.6"/><circle cx="6" cy="68" r="2.6"/><circle cx="94" cy="32" r="2.6"/><circle cx="94" cy="68" r="2.6"/></g><rect x="22" y="22" width="56" height="56" rx="6" fill="#0c120f" stroke="${S2}" stroke-width="2"/><g>${fan([-30,0,30],88,30,1.22)}</g>`,id)};
+const info=[['notch','C1 · Pin-1 notch','Fat pin stubs on all four sides (5 each) and a copper pin-1 dot in the corner. Classic IC cue.'],
+['rrect','C2 · Rounded die','Rounded package with an inner die outline, same pins. Softer, no marks beyond the rim.'],
+['traces','C3 · Traced chip','Original C with more traces and solder pads, so the copper reads as circuit board.']];
+let h='';
+for(const [k,t,d] of info){const row=cls=>`<div class="sz ${cls}">${[96,48,32,16].map(s=>`<div><div style="width:${s}px;height:${s}px">${V[k](k+cls+s)}</div><span>${s}</span></div>`).join('')}</div>`;
+h+=`<div class="card"><h2>${t}</h2><p>${d}</p><div class="big"><div style="width:190px;height:190px">${V[k](k+'b')}</div></div>${row('dk')}${row('lt')}</div>`}
+document.getElementById('g').innerHTML=h;
+</script></body></html>
