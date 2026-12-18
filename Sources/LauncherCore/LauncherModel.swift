@@ -361,7 +361,8 @@ public final class LauncherModel {
         unsaved.remove(id)
         clearStatus(id)
         suggestable.remove(id)
-        probeTasks.removeValue(forKey: id)?.cancel(); probeTokens[id] = nil
+        probeTasks.removeValue(forKey: id)?.cancel()
+        probeTokens[id] = nil
         let next = ProfileOps.selectionAfterDeleting(id, from: profiles.map(\.id))
         profiles.removeAll { $0.id == id }
         selectedID = next

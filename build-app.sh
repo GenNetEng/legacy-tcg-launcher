@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 
 APP_NAME="PTCGOLauncher"
 BUNDLE_ID="local.ptcgo.PTCGOLauncher"
-VERSION="0.2.0"
+VERSION="0.3.0"
 
 swift build -c release --product "$APP_NAME"
 BIN_DIR="$(swift build -c release --product "$APP_NAME" --show-bin-path)"
