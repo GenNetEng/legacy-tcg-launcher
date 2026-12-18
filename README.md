@@ -1,4 +1,4 @@
-# GenNetEng's Legacy TCG Launcher
+# SparkLab's Legacy TCG Launcher
 
 An unofficial macOS launcher with switchable server profiles for the `cake.cfg` of the legacy Pokémon Trading Card Game Online client (2.95.0.5815).
 

@@ -1,0 +1,38 @@
+import Foundation
+
+/// The app's name and the static text behind About, Help and How It Works. One source, UI-framework-free.
+public enum AppInfo {
+    public static let displayName = "SparkLab's Legacy TCG Launcher"
+    public static let builtBy = "Built by SparkLab."
+    public static let disclaimer = "An unofficial, fan-made macOS launcher. Not affiliated with, endorsed by, or sponsored by "
+        + "The Pokémon Company International, The Pokémon Company, Nintendo, Creatures Inc., or GAME FREAK. "
+        + "You must supply your own copy of the game."
+    /// About panel credits (the User guide link is added by the UI).
+    public static let aboutCredits = builtBy + "\n\n" + disclaimer
+
+    public struct Row: Equatable, Sendable { public let title: String; public let text: String }
+
+    public static let howItWorks: [Row] = [
+        Row(title: "Profile", text: "A saved server: the three values the game reads from its cake.cfg."),
+        Row(title: "Play", text: "Writes those three lines into your game's cake.cfg and opens the game. Quit the game before switching."),
+        Row(title: "Status dots", text: "Online, starting, no game port, offline or checking. Each has its own shape, so color is never the only clue."),
+        Row(title: "Directory", text: "Add a listing URL to browse servers and add them as profiles. Nothing connects until you press Play."),
+        Row(title: "Rollback", text: "The first Play keeps cake.cfg.orig next to cake.cfg. Restore it to undo."),
+    ]
+}
+
+/// The Help menu's web pages. All on this repository's GitHub pages; opening one sends nothing from the app.
+public enum HelpLinks {
+    public struct Entry: Equatable, Sendable { public let id: String; public let title: String; public let url: String }
+
+    static let repo = "https://github.com/GenNetEng/legacy-tcg-launcher"
+
+    public static let all: [Entry] = [
+        Entry(id: "userGuide", title: "SparkLab Launcher Help", url: repo + "/blob/main/docs/user-guide.md"),
+        Entry(id: "listingFormat", title: "Server Listing Format", url: repo + "/blob/main/docs/listing-format.md"),
+        Entry(id: "reportIssue", title: "Report an Issue…", url: repo + "/issues/new"),
+        Entry(id: "disclaimer", title: "Disclaimer", url: repo + "#disclaimer"),
+    ]
+
+    public static func url(_ id: String) -> URL? { all.first { $0.id == id }.flatMap { URL(string: $0.url) } }
+}
