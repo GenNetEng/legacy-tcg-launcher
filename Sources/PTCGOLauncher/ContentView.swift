@@ -10,13 +10,17 @@ struct ContentView: View {
     @State private var tab: Tab = .play
     @State private var confirmDelete = false
     @State private var showImport = false
+    @State private var mode: AppMode = .servers
     @State private var askLeave = false
     @State private var pendingLeave: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
+            if mode == .directory {
+                DirectoryView(model: model, mode: mode, switchMode: switchMode, onAdded: { mode = .servers; model.listings.select(nil); tab = .play })
+            } else {
             HStack(spacing: 0) {
-                Sidebar(model: model, confirmDelete: $confirmDelete, showImport: $showImport,
+                Sidebar(model: model, confirmDelete: $confirmDelete, showImport: $showImport, mode: mode, switchMode: switchMode,
                         select: { id in leaveEdit { model.select(id) } },
                         add: { leaveEdit { model.addProfile(); tab = .edit } })
                     .frame(width: 200)
@@ -32,6 +36,7 @@ struct ContentView: View {
                     }
                     BottomBar(model: model)
                 }
+            }
             }
             StatusBar(model: model)
         }
@@ -63,6 +68,17 @@ struct ContentView: View {
         }
     }
 
+    /// Servers <-> Directory. Leaving Directory cancels its fetch and probes; entering it leaves any open edit first.
+    private func switchMode(_ new: AppMode) {
+        guard new != mode else { return }
+        if new == .directory {
+            leaveEdit { mode = .directory }
+        } else {
+            model.listings.select(nil)
+            mode = .servers
+        }
+    }
+
     private func runPending() { let f = pendingLeave; pendingLeave = nil; f?() }
 
     /// Runs `then` once the edit session is closed: silently if nothing changed, else after Save/Discard.
@@ -82,13 +98,16 @@ private struct Sidebar: View {
     @Bindable var model: LauncherModel
     @Binding var confirmDelete: Bool
     @Binding var showImport: Bool
+    let mode: AppMode
+    let switchMode: (AppMode) -> Void
     let select: (UUID?) -> Void
     let add: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
+            ModeSwitch(mode: mode, select: switchMode)
             Text("SERVERS").font(.system(size: 11)).tracking(0.9).foregroundStyle(Color.textMuted)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 6)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(model.profiles) { p in

@@ -35,30 +35,53 @@ extension StatusTint {
 
 /// Dot shape differs per state, so color is never the only signal.
 struct StatusDot: View {
-    let presentation: ServerStatusPresentation
+    let symbol: StatusSymbol
+    let tint: StatusTint
+    let label: String
     var size: CGFloat = 10
+
+    init(presentation: ServerStatusPresentation, size: CGFloat = 10) {
+        self.init(symbol: presentation.symbol, tint: presentation.tint, label: presentation.accessibilityLabel, size: size)
+    }
+
+    init(symbol: StatusSymbol, tint: StatusTint, label: String, size: CGFloat = 10) {
+        self.symbol = symbol; self.tint = tint; self.label = label; self.size = size
+    }
 
     var body: some View {
         Group {
-            switch presentation.symbol {
-            case .circle: Circle().fill(presentation.tint.color)
+            switch symbol {
+            case .circle: Circle().fill(tint.color)
             case .halfCircle:
                 ZStack {
-                    Circle().strokeBorder(presentation.tint.color, lineWidth: 1.5)
-                    HalfDisc().fill(presentation.tint.color)
+                    Circle().strokeBorder(tint.color, lineWidth: 1.5)
+                    HalfDisc().fill(tint.color)
                 }
             case .cross:
                 ZStack {
-                    Circle().fill(presentation.tint.color)
+                    Circle().fill(tint.color)
                     Image(systemName: "xmark").font(.system(size: 6, weight: .black)).foregroundStyle(Color.bg)
                 }
-            case .diamond: RoundedRectangle(cornerRadius: 2).fill(presentation.tint.color).rotationEffect(.degrees(45)).scaleEffect(0.85)
-            case .hollow: Circle().strokeBorder(presentation.tint.color, lineWidth: 1.5)
+            case .diamond: RoundedRectangle(cornerRadius: 2).fill(tint.color).rotationEffect(.degrees(45)).scaleEffect(0.85)
+            case .hollow: Circle().strokeBorder(tint.color, lineWidth: 1.5)
             }
         }
         .frame(width: size, height: size)
         .accessibilityElement()
-        .accessibilityLabel(presentation.accessibilityLabel)
+        .accessibilityLabel(label)
+    }
+}
+
+/// Amber notice box used by the import and Directory sheets.
+struct WarningBox<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        content
+            .foregroundStyle(Color(hex: 0xE8D88A)).padding(.horizontal, 10).padding(.vertical, 8)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.warnYellow.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.warnYellow.opacity(0.35)))
     }
 }
 
