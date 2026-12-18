@@ -52,7 +52,7 @@ struct ContentView: View {
             Button("Delete", role: .destructive) { model.deleteSelected() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This removes the profile and its secrets from the launcher. The game is not changed.")
+            Text("This removes the profile from the launcher. The game is not changed.")
         }
         .confirmationDialog("Save changes to “\(model.draft?.name ?? "")”?", isPresented: $askLeave, titleVisibility: .visible) {
             Button("Save") { if model.commitEdit() { runPending() } else { pendingLeave = nil } }
@@ -275,24 +275,17 @@ private struct InfoCard: View {
 
 // MARK: edit tab
 
-private let secretFields: Set<ProfileField> = [.iosAppSecret, .androidAppSecret, .windowsAppSecret, .macAppSecret]
-
 private func keyPath(_ f: ProfileField) -> WritableKeyPath<Profile, String> {
     switch f {
     case .name: \.name
     case .hostname: \.config.hostname
     case .versionURL: \.config.versionURL
     case .assetURL: \.config.assetURL
-    case .iosAppSecret: \.config.iosAppSecret
-    case .androidAppSecret: \.config.androidAppSecret
-    case .windowsAppSecret: \.config.windowsAppSecret
-    case .macAppSecret: \.config.macAppSecret
     }
 }
 
 private struct EditForm: View {
     @Bindable var model: LauncherModel
-    @State private var revealed: Set<ProfileField> = []
 
     var body: some View {
         ScrollView {
@@ -311,39 +304,21 @@ private struct EditForm: View {
                 Text("ADVANCED").font(.system(size: 11)).tracking(0.9).foregroundStyle(Color.textMuted).padding(.top, 6)
                 row(.hostname, label: "Hostname")
                 row(.assetURL, label: "Asset URL")
-                row(.iosAppSecret, label: "iOS secret")
-                row(.androidAppSecret, label: "Android secret")
-                row(.windowsAppSecret, label: "Windows secret")
-                row(.macAppSecret, label: "macOS secret")
             }
             .padding(.horizontal, 28).padding(.vertical, 22)
         }
         .background(Color.bg)
-        .onChange(of: model.selectedID) { _, _ in revealed = [] }
     }
 
     private func row(_ field: ProfileField, label: String) -> some View {
         let kp = keyPath(field)
         let text = Binding<String>(get: { model.draft?[keyPath: kp] ?? "" }, set: { v in model.updateDraft { $0[keyPath: kp] = v } })
         let issue = model.issues[field]
-        let secret = secretFields.contains(field)
-        let shown = revealed.contains(field)
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 12) {
                 Text(label).foregroundStyle(Color.textMuted).frame(width: 120, alignment: .trailing)
-                HStack(spacing: 6) {
-                    Group {
-                        if secret && !shown { SecureField(label, text: text) }
-                        else { TextField(label, text: text).font(.system(size: 12, design: .monospaced)) }
-                    }
+                TextField(label, text: text).font(.system(size: 12, design: .monospaced))
                     .labelsHidden().accessibilityLabel(label)
-                    if secret {
-                        Button { if shown { revealed.remove(field) } else { revealed.insert(field) } }
-                            label: { Image(systemName: shown ? "eye.slash" : "eye") }
-                            .buttonStyle(.plain).foregroundStyle(Color.textMuted)
-                            .accessibilityLabel(shown ? "Hide \(label)" : "Reveal \(label)")
-                    }
-                }
                 .fieldChrome(invalid: issue != nil)
             }
             if let issue { Text(issue.message).font(.caption).foregroundStyle(Color.offlineRed).padding(.leading, 132) }
