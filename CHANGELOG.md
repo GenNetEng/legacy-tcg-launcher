@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.4.1] - 2026-12-18
+
+### Changed
+- URL import: a response that looks like JSON or a web page (first character `{`, `[` or `<`) now shows "That URL didn't return a cake.cfg (it looks like JSON or a web page)." instead of "Line 1: expected key = value". Plain text with a bad line keeps the line-number error. `CoreChecks` grows from 469 to 478 checks.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added
