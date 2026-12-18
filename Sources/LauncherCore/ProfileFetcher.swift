@@ -7,6 +7,7 @@ public enum ProfileFetchError: Error, Equatable, Sendable {
     case httpStatus(Int)
     case tooLarge
     case notText
+    case notCfg
     case invalidConfig(CakeConfigError)
 
     private static func short(_ key: String) -> String { key.count > 40 ? String(key.prefix(40)) + "…" : key }
@@ -20,6 +21,7 @@ public enum ProfileFetchError: Error, Equatable, Sendable {
         case .httpStatus(let n): return "The server answered HTTP \(n)."
         case .tooLarge: return "The file is too large (max 64 KB)."
         case .notText: return "The response isn't text."
+        case .notCfg: return "That URL didn't return a cake.cfg (it looks like JSON or a web page)."
         case .invalidConfig(let e):
             switch e {
             case .malformedLine(let n, _): return "Line \(n): expected “key = value”."
@@ -71,6 +73,8 @@ public struct ProfileFetcher: Sendable {
         guard response.statusCode == 200 else { return .failure(.httpStatus(response.statusCode)) }
         guard response.body.count <= Self.maxBytes else { return .failure(.tooLarge) }
         guard let text = String(data: response.body, encoding: .utf8) else { return .failure(.notText) }
+        // JSON or HTML (e.g. a server that answers 200 `{}` for any path): say so instead of "Line 1".
+        if let first = text.drop(while: { $0.isWhitespace }).first, "{[<".contains(first) { return .failure(.notCfg) }
         do { return .success(try ProfileImport.draft(from: text, existingNames: existingNames)) }
         catch let e as CakeConfigError { return .failure(.invalidConfig(e)) }
         catch { return .failure(.notText) }
