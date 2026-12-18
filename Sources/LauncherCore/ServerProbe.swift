@@ -119,7 +119,7 @@ public struct ServerProbe: Sendable, ServerProbing {
 
     private static let loopbackHosts: Set<String> = ["127.0.0.1", "localhost", "::1", "[::1]"]
 
-    /// https always; http only for loopback. The returned URL has a trailing-slash path.
+    /// https always; http only for loopback. The returned URL has a trailing-slash path; a last segment with a dot is treated as a file and dropped.
     static func allowedBase(_ versionURL: String) -> URL? {
         guard var comps = URLComponents(string: versionURL.trimmingCharacters(in: .whitespaces)),
               let scheme = comps.scheme?.lowercased(), let host = comps.host?.lowercased(), !host.isEmpty,
@@ -132,7 +132,12 @@ public struct ServerProbe: Sendable, ServerProbing {
         }
         comps.query = nil
         comps.fragment = nil
-        if !comps.path.hasSuffix("/") { comps.path += "/" }
+        // A trailing file segment ("/version.json") names a file in the base directory, not a directory.
+        if !comps.path.hasSuffix("/") {
+            let last = comps.path.split(separator: "/").last.map(String.init) ?? ""
+            if last.contains(".") { comps.path = (comps.path as NSString).deletingLastPathComponent }
+            if !comps.path.hasSuffix("/") { comps.path += "/" }
+        }
         return comps.url
     }
 

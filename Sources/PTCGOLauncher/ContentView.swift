@@ -165,7 +165,7 @@ private struct TabBar: View {
                     .buttonStyle(AppButtonStyle(kind: .primary)).keyboardShortcut(.defaultAction)
                     .disabled(!model.issues.isEmpty)
             } else {
-                Button { Task { await model.refreshStatuses() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                Button { Task { await model.manualRefresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     .buttonStyle(AppButtonStyle(kind: .secondary)).disabled(model.selectedProfile == nil)
             }
         }

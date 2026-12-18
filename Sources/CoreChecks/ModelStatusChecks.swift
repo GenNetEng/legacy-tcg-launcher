@@ -22,6 +22,15 @@ final class FakeProber: ServerProbing, @unchecked Sendable {
         ws.forEach { $0.resume() }
     }
 
+    /// Releases only the oldest waiter on `url`; the URL stays held for later waiters.
+    func releaseOne(_ url: String) {
+        let w = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            guard var list = waiters[url], !list.isEmpty else { return nil }
+            let first = list.removeFirst(); waiters[url] = list; return first
+        }
+        w?.resume()
+    }
+
     func probe(versionURL: String, hostname: String) async -> ServerStatus {
         lock.withLock { log.append(versionURL) }
         if lock.withLock({ held.contains(versionURL) }) {

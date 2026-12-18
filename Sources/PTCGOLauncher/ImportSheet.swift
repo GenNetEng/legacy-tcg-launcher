@@ -97,7 +97,7 @@ struct ImportSheet: View {
                 Text("Name").foregroundStyle(Color.textMuted).frame(width: 90, alignment: .trailing)
                 TextField("Name", text: name).font(.system(size: 12, design: .monospaced)).fieldChrome().accessibilityLabel("Name")
             }
-            if nameOverride == nil && d.name != d.config.hostname {
+            if nameOverride == nil && d.wasRenamed {
                 Text("Name taken, suggested. Edit if you like.").font(.caption).foregroundStyle(Color.textMuted).padding(.leading, 102)
             }
             value("Hostname", d.config.hostname)
