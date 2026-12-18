@@ -143,7 +143,7 @@ struct ImportSheet: View {
             return nil
         }
         guard case .failure(let e) = pastedParse else { return nil }
-        // Never echo values: they may be secrets.
+        // Never echo values: they may be private.
         switch e {
         case .malformedLine(let n, _): return "Line \(n): expected “key = value”."
         case .missingKey(let k): return "Missing key: \(k)."

@@ -127,7 +127,7 @@ do {
     check("corrupt: file bytes untouched", try Data(contentsOf: file) == garbage)
     var thrown = ""
     do { _ = try store.list() } catch { thrown = "\(error) \(String(reflecting: error))" }
-    check("errors carry no secrets", !thrown.isEmpty && !thrown.contains(sampleCfg.hostname) && !thrown.contains("not json"))
+    check("errors carry no values", !thrown.isEmpty && !thrown.contains(sampleCfg.hostname) && !thrown.contains("not json"))
     try? FileManager.default.removeItem(at: dir.deletingLastPathComponent())
 } catch { check("corrupt: setup", false, "\(error)") }
 
