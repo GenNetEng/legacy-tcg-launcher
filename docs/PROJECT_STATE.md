@@ -16,7 +16,7 @@ Snapshot after the MVP 0.3.0 release (2026-12-18); last shipped is MVP 0.3.0, pr
 - Be warned, without being blocked, when a server expects a different game client build than the one installed.
 - Create a profile by importing a `cake.cfg` file or pasted text instead of typing seven fields.
 - User supplies their own game install; the launcher never downloads, patches or redistributes the client.
-- Personal and small-group use. Releases are a GitHub release with a zip of the ad-hoc signed app, never notarized, and the repository is private, so only invited testers can download it. No game files are ever included. No concurrent multi-server play.
+- Personal and small-group use. Releases are marked beta (pre-release) and are a GitHub release with a zip of the ad-hoc signed app, never notarized, and the repository is private, so only invited testers can download it. No game files are ever included. No concurrent multi-server play.
 
 ## Design
 - Launcher-style dark window (sparklab palette, system fonts, grid-paper background). Left: server list, each row name plus one status dot with a distinct shape per state (circle online, half-filled starting, circle-with-cross offline, diamond no game port, hollow checking) so it works without color. Why: owner asked for a launcher feel and color-blind support.

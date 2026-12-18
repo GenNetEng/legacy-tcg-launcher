@@ -8,6 +8,8 @@ This is an unofficial, fan-made launcher for macOS only. It is not affiliated wi
 
 ## Install from a release
 
+Releases are beta builds for testers: expect rough edges and report problems as GitHub issues.
+
 Download `PTCGOLauncher-<version>-macos-arm64.zip` from the repository's Releases page and unzip it. Requires Apple silicon and macOS 14 or newer. The app is ad-hoc signed and not notarized, so macOS blocks the first launch: right-click the app and choose Open, or run:
 
 ```
