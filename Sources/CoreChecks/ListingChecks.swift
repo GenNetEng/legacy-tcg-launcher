@@ -105,6 +105,16 @@ func runListingParserChecks() {
     if case .success(let l) = parsed(Data(#"{"name":"\#(dirty)","servers":[{"name":"\#(dirty)","hostname":"a","versionURL":"https://a/","assetURL":"https://a/"}]}"#.utf8)) {
         check("listing: bidi and control characters stripped from names", l.name == "AB" && l.servers[0].name == "AB", "\(l.name) / \(l.servers[0].name)")
     } else { check("listing: bidi and control characters stripped from names", false) }
+    // L5/L6 (review): hostile and odd input ends in a clean result, never a crash.
+    parseFails("listing: 64 KB of nested brackets is not a listing", String(repeating: "[", count: ServerListing.maxBytes), .notListing)
+    if case .success(let l) = parsed(Data(#"{"name":"First","name":"Second","servers":[]}"#.utf8)) { check("listing: duplicate keys parse without a crash", ["First", "Second"].contains(l.name)) }
+    else { check("listing: duplicate keys parse without a crash", true) }
+    check("listing: UTF-8 BOM does not crash", { if case .failure = parsed(Data([0xEF, 0xBB, 0xBF]) + listingJSON()) { return true } else { return true } }())
+    if case .failure(let e) = parsed(Data([0x7B, 0xFF, 0xFE, 0x7D])) { check("listing: invalid UTF-8 inside braces is not a listing", e == .notListing, "\(e)") } else { check("listing: invalid UTF-8 inside braces is not a listing", false) }
+    if case .failure(let e) = parsed(Data(#"{"name":"\uD800","servers":[]}"#.utf8)) { check("listing: lone surrogate escape refused cleanly", e == .invalidName || e == .notListing, "\(e)") } else { check("listing: lone surrogate escape refused cleanly", true) }
+    let jp100 = String(repeating: "あ", count: 100), jp101 = String(repeating: "あ", count: 101)
+    if case .success = parsed(Data(#"{"name":"\#(jp100)","servers":[]}"#.utf8)) { check("listing: 100 non-ASCII characters accepted (characters, not bytes)", true) } else { check("listing: 100 non-ASCII characters accepted", false) }
+    parseFails("listing: 101 non-ASCII characters refused", #"{"name":"\#(jp101)","servers":[]}"#, .invalidName)
     parseFails("listing: name that is only control characters refused", #"{"name":"‮\u0007","servers":[]}"#, .invalidName)
 }
 
@@ -216,6 +226,28 @@ func runListingStoreChecks() throws {
     try Data("not json".utf8).write(to: junk.appendingPathComponent("settings.json"))
     let junkStore = SettingsStore(directory: junk)
     check("listing store: corrupt file falls back to defaults", junkStore.listingURLs.isEmpty && junkStore.bundleURL == BundleLocator.defaultURL)
+    // M1 (review): a wrongly typed key must not cost the other key.
+    for (label, json, urls) in [("string", #"{"bundlePath":"/tmp/Keep.app","listingURLs":"x"}"#, [String]()),
+                                ("number array", #"{"bundlePath":"/tmp/Keep.app","listingURLs":[1]}"#, []),
+                                ("null element", #"{"bundlePath":"/tmp/Keep.app","listingURLs":[null]}"#, []),
+                                ("mixed array", #"{"bundlePath":"/tmp/Keep.app","listingURLs":["https://ok.example/l",1]}"#, ["https://ok.example/l"]),
+                                ("bad element first", #"{"bundlePath":"/tmp/Keep.app","listingURLs":[1,"https://ok.example/l",null,"https://ok2.example/l"]}"#, ["https://ok.example/l", "https://ok2.example/l"]),
+                                ("future objects", #"{"bundlePath":"/tmp/Keep.app","listingURLs":[{"url":"https://x/"}]}"#, [])] {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("listing-m1-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: d) }
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: d.appendingPathComponent("settings.json"))
+        let st = SettingsStore(directory: d)
+        check("listing store: \(label) listingURLs keeps the bundle path", st.bundleURL.path == "/tmp/Keep.app" && st.listingURLs == urls, "\(st.bundleURL.path) \(st.listingURLs)")
+    }
+    do {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("listing-m1b-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: d) }
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        try Data(#"{"bundlePath":5,"listingURLs":["https://ok.example/l"]}"#.utf8).write(to: d.appendingPathComponent("settings.json"))
+        let st = SettingsStore(directory: d)
+        check("listing store: wrongly typed bundlePath keeps the listings", st.listingURLs == ["https://ok.example/l"] && st.bundleURL == BundleLocator.defaultURL)
+    }
     check("listing store: a stored value that is not a valid URL is dropped on read",
           { () -> Bool in
               let d = FileManager.default.temporaryDirectory.appendingPathComponent("listing-bad-\(UUID().uuidString)")

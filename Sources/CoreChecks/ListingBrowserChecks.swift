@@ -201,6 +201,20 @@ func runListingBrowserChecks() async {
         check("browser: all 12 probed, never above 8 at once", p.calls.count == 12 && p.maxRunning <= 8 && b.statuses.count == 12, "calls \(p.calls.count) max \(p.maxRunning)")
     }
 
+    // L1 (review): leaving while 8 probes are held starts no 9th probe
+    do {
+        let t = ScriptedTransport(); t.set(urlA, listingData(count: 12))
+        let p = CountingProber(); p.gateAll()
+        let b = makeBrowser(t, p)
+        b.select(urlA)
+        while p.waiting < 8 { await Task.yield() }
+        b.select(nil)
+        p.releaseAll()
+        await b.waitForIdle()
+        for _ in 0..<20 { await Task.yield() }
+        check("browser: leaving starts no further probes", p.calls.count == 8, "calls \(p.calls.count)")
+    }
+
     // nothing is fetched or probed for a listing that is not selected
     do {
         let t = ScriptedTransport(); t.set(urlA, listingData()); t.set(urlB, listingData())
@@ -245,7 +259,8 @@ func runListingModelChecks() async {
         m.load()
         return m
     }
-    let m = model(dir, t)
+    let probe = FakeProber()
+    let m = model(dir, t, probe)
     check("listing model: starts with no listings", m.listingURLs.isEmpty)
     check("listing model: add listing", m.addListing(urlA) == .added && m.listingURLs == [urlA])
     check("listing model: adding selects and fetches it", m.listings.selectedURL == urlA && m.listings.phase == .fetching)
@@ -270,6 +285,23 @@ func runListingModelChecks() async {
     check("listing model: Add while editing is blocked", m.addFromListing(l.servers[0]) == .failed && m.profiles.count == before && m.canAddFromListing == false)
     m.cancelEdit()
     check("listing model: Add allowed again after editing", m.canAddFromListing)
+
+    // L7: the added profile is probed
+    await m.waitForProbes()
+    check("listing model: Add probes the new profile", probe.count(l.servers[0].config.versionURL) >= 1, "\(probe.calls)")
+    // remove while the fetch is still running cancels it
+    do {
+        let t2 = ScriptedTransport(); t2.set(urlA, listingData()); t2.hold(urlA)
+        let m3 = model(tempDir(), t2)
+        _ = m3.addListing(urlA)
+        while t2.count(urlA) < 1 { await Task.yield() }
+        m3.removeListing(urlA)
+        t2.release(urlA)
+        await m3.listings.waitForIdle()
+        for _ in 0..<10 { await Task.yield() }
+        check("listing model: removing a listing mid-fetch cancels it, no late result",
+              m3.listings.phase == .idle && m3.listings.selectedURL == nil && m3.listings.outcomes.isEmpty && m3.listingURLs.isEmpty, "\(m3.listings.phase)")
+    }
 
     // remove
     m.listings.select(urlA)

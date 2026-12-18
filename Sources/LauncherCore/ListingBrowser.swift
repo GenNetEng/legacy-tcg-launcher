@@ -120,6 +120,8 @@ public final class ListingBrowser {
             }
             while let (id, status) = await group.next() {
                 if mine == generation, !Task.isCancelled { statuses[id] = status }
+                // Superseded or cancelled: start nothing more, let the running probes end.
+                guard mine == generation, !Task.isCancelled else { group.cancelAll(); continue }
                 if next < servers.count {
                     let s = servers[next]; next += 1
                     group.addTask { (s.id, await prober.probe(versionURL: s.config.versionURL, hostname: s.config.hostname)) }

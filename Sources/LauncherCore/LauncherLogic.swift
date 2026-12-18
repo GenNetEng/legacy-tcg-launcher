@@ -171,9 +171,30 @@ public struct SettingsStore: Sendable {
     public let directory: URL
     public init(directory: URL) { self.directory = directory }
 
+    /// Each key decodes on its own: a wrongly typed or future-shaped value costs only that key, never the other.
     private struct Stored: Codable {
         var bundlePath: String?
         var listingURLs: [String]?
+
+        init(bundlePath: String?, listingURLs: [String]?) {
+            self.bundlePath = bundlePath
+            self.listingURLs = listingURLs
+        }
+
+        private enum Keys: String, CodingKey { case bundlePath, listingURLs }
+        private struct Skip: Decodable {}
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            bundlePath = try? c.decodeIfPresent(String.self, forKey: .bundlePath)
+            if var list = try? c.nestedUnkeyedContainer(forKey: .listingURLs) {
+                var urls: [String] = []
+                while !list.isAtEnd {
+                    if let s = try? list.decode(String.self) { urls.append(s) } else { _ = try? list.decode(Skip.self) }
+                }
+                listingURLs = urls
+            }
+        }
     }
     private var fileURL: URL { directory.appendingPathComponent("settings.json") }
 
