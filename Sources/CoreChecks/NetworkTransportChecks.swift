@@ -23,6 +23,8 @@ final class LoopbackServer: @unchecked Sendable {
                 switch path {
                 case "/health":
                     reply = Self.http(200, body: Data(#"{"status":"ok","ready":true}"#.utf8))
+                case "/listing":
+                    reply = Self.http(200, body: Data(#"{"name":"Loop","servers":[{"name":"A","hostname":"a.example","versionURL":"https://a.example/","assetURL":"https://a.example/"}]}"#.utf8))
                 case "/big":
                     reply = Self.http(200, body: Data(repeating: 0x41, count: ServerProbe.maxBytes + 500))
                 case "/redir":

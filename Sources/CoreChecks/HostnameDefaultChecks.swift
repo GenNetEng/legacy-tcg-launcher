@@ -36,6 +36,13 @@ func runHostnameDefaultChecks() async {
               "versionURL=not a url\nassetURL=https://a.example/", .missingKey("hostname"))
     hostError("hostname default: empty hostname stays an error",
               "hostname=\n" + two, .emptyValue("hostname"))
+    // L2 (review): a percent-encoded control character in the host must not become the hostname.
+    hostError("hostname default: encoded NUL in the host is refused",
+              "versionURL=https://a%00b.example/\nassetURL=https://a.example/", .missingKey("hostname"))
+    hostError("hostname default: encoded newline in the host is refused",
+              "versionURL=https://a%0Ab.example/\nassetURL=https://a.example/", .missingKey("hostname"))
+    hostError("hostname default: encoded tab in the host is refused",
+              "versionURL=https://a%09b.example/\nassetURL=https://a.example/", .missingKey("hostname"))
     hostError("hostname default: missing assetURL still reported",
               "versionURL=https://game.example/", .missingKey("assetURL"))
 
@@ -50,8 +57,8 @@ func runHostnameDefaultChecks() async {
     let r = await ProfileFetcher(transport: t).fetch(urlText: "https://game.example/cake.cfg", existingNames: [])
     if case .success(let fd) = r { check("hostname default: URL fetch defaults too", fd.config.hostname == "game.example" && fd.hostnameDefaulted) }
     else { check("hostname default: URL fetch defaults too", false, "\(r)") }
-    let bad = RecordingTransport(.body(status: 200, Data("versionURL=https://secret-host-AAA.example/".utf8)))
+    let bad = RecordingTransport(.body(status: 200, Data("versionURL=secret-host-AAA\nassetURL=secret-host-BBB".utf8)))
     let br = await ProfileFetcher(transport: bad).fetch(urlText: "https://game.example/cake.cfg", existingNames: [])
-    if case .failure(let e) = br { check("hostname default: fetch error carries no value", !e.message.contains("secret-host-AAA") && !String(describing: e).contains("secret-host-AAA")) }
+    if case .failure(let e) = br { check("hostname default: fetch error carries no value", e == .invalidConfig(.missingKey("hostname")) && !e.message.contains("secret-host") && !String(describing: e).contains("secret-host")) }
     else { check("hostname default: fetch error carries no value", false, "\(br)") }
 }
