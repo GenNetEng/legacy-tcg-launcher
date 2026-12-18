@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.4.0] - 2026-12-18
+
+### Added
+- Import a profile from a server URL: a third source in the import sheet. https only (plain http for loopback), no userinfo, 10 s timeout, 64 KB cap, HTTP 200 required, redirects refused. The response is parsed as data and nothing from any profile is sent. Same preview and warning as paste and file.
+- `ProfileFetcher` and URL import session state in `LauncherCore`.
+
+### Changed
+- The four app secrets (`IOSAppSecret`, `AndroidAppSecret`, `WindowsAppSecret`, `MacAppSecret`) are removed from `CakeConfig`, stored profiles, the written `cake.cfg`, the edit form, the import preview and the delete confirmation. Imports accept a 3-line snippet and still accept a 7-line file, discarding the secrets. Play writes exactly three lines.
+- Existing `profiles.json` files load with the secrets ignored; the next store write removes them. `cake.cfg.orig` backups keep the original file.
+- Import warning now reads "This replaces the server this profile connects to. Only import from someone you trust."
+- `CoreChecks` grows from 396 to 469 checks.
+
+### Known limitations
+- Only the GLC community server and local Spirit are known to work without the secrets; restore `cake.cfg.orig` if another server needs them.
+- URL import checked live on loopback only; third-party https hosts and the packaged app UI are not hand-verified.
+- Hostname defaulting from `versionURL` is deferred to issue #46.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added
