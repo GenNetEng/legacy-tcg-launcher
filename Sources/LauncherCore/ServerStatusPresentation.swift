@@ -1,14 +1,14 @@
 import Foundation
 
 public enum StatusSymbol: Equatable, Sendable { case circle, halfCircle, diamond, cross, hollow }
+public enum StatusTint: Equatable, Sendable { case online, warning, offline, neutral }
+
 public struct VersionWarning: Equatable, Sendable {
     public var title: String
     public var summary: String
     public var note: String
     public var accessibilityLabel: String
 }
-
-public enum StatusTint: Equatable, Sendable { case online, warning, offline, neutral }
 
 /// Everything the Play tab and sidebar show about a server, as plain values. No UI types.
 public struct ServerStatusPresentation: Equatable, Sendable {

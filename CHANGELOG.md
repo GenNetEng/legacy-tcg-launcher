@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.3.0] - 2026-12-18
+
+### Added
+- Client version warning: the probe reads `LatestMacClientVersion` from the server's `/patch/manifest.json` and compares it with the installed game's build (`CFBundleVersion`). On a mismatch the Play tab shows an amber "Client version mismatch" card. Advisory only; Play stays enabled. Unreadable data means no card.
+- `ClientVersion` helpers (strict manifest and bundle-version parsing, comparison).
+- Manual Refresh is skipped while a refresh or poll is already running.
+
+### Changed
+- Import: the "name taken" hint now comes from the import result, not a hostname comparison; bidirectional formatting characters are stripped from suggested names.
+- Probe bookkeeping: finished edit-triggered probe tasks are removed; no edit probes run while the window is inactive (the poll catches up on return).
+- Stale "checking" marks are no longer cleared by a cancelled run when a newer refresh has started.
+- `CoreChecks` grows from 309 to 396 checks.
+
+### Known limitations
+- Packaged `.app` with the new card, VoiceOver, card contrast, and the import hint and Refresh button in the packaged app are not hand-verified.
+- Follow-ups tracked in issues #22, #23, #27, #33.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
