@@ -34,6 +34,7 @@ private struct Rig {
     var prober: FakeProber
     var sleeper: FakeSleeper
     var clock: FakeClock
+    var profilesFile: URL { dir.appendingPathComponent("profiles.json") }
     func storeBytes() -> Data? { try? Data(contentsOf: profilesFile) }
 }
 

@@ -10,14 +10,17 @@ public struct ServerStatus: Equatable, Sendable {
     public var banner: String?
     public var derivedName: String?
     public var reason: String?
+    /// The server's `LatestMacClientVersion`, when its manifest was readable.
+    public var serverClientBuild: Int?
 
     public init(state: ServerState, latencyMs: Int? = nil, banner: String? = nil,
-                derivedName: String? = nil, reason: String? = nil) {
+                derivedName: String? = nil, reason: String? = nil, serverClientBuild: Int? = nil) {
         self.state = state
         self.latencyMs = latencyMs
         self.banner = banner
         self.derivedName = derivedName
         self.reason = reason
+        self.serverClientBuild = serverClientBuild
     }
 }
 
@@ -67,11 +70,13 @@ public struct ServerProbe: Sendable, ServerProbing {
         }
         let healthURL = base.appendingPathComponent("health")
         let motdURL = base.appendingPathComponent("motd.json")
+        let manifestURL = base.appendingPathComponent("patch/manifest.json")
 
         async let healthResult = fetch(healthURL)
         async let motdResult = fetch(motdURL)
+        async let manifestResult = fetch(manifestURL)
         async let portOpen = transport.tcpConnect(host: hostname, port: Self.gamePort, timeout: Self.timeout)
-        let (health, motd, open) = await (healthResult, motdResult, portOpen)
+        let (health, motd, manifest, open) = await (healthResult, motdResult, manifestResult, portOpen)
 
         let response: ProbeHTTPResponse
         switch health {
@@ -94,8 +99,10 @@ public struct ServerProbe: Sendable, ServerProbing {
 
         var banner: String?
         if case .success(let m) = motd, m.statusCode == 200 { banner = Self.banner(from: m.body) }
+        var build: Int?
+        if case .success(let m) = manifest, m.statusCode == 200 { build = ClientVersion.serverBuild(fromManifest: m.body) }
         return ServerStatus(state: state, latencyMs: response.elapsedMs, banner: banner,
-                            derivedName: banner.flatMap(Self.deriveName(fromBanner:)))
+                            derivedName: banner.flatMap(Self.deriveName(fromBanner:)), serverClientBuild: build)
     }
 
     /// "Welcome to Foo!" -> "Foo". Nil when nothing usable remains.
