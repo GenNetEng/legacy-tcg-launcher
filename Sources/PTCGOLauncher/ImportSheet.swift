@@ -63,12 +63,11 @@ struct ImportSheet: View {
             }
             if let failure { Label(failure, systemImage: "xmark").foregroundStyle(Color.offlineRed) }
             if let fileError { Label(fileError, systemImage: "xmark").foregroundStyle(Color.offlineRed) }
-            warning
-                .foregroundStyle(Color(hex: 0xE8D88A)).padding(.horizontal, 10).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.warnYellow.opacity(0.08)))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.warnYellow.opacity(0.35)))
-            if let d = sourceDraft { preview(d) }
+            WarningBox { warning }
+            if let d = sourceDraft {
+                DraftPreview(draft: d, name: Binding(get: { nameOverride ?? d.name }, set: { nameOverride = $0 }),
+                             nameEdited: nameOverride != nil)
+            }
             if let saveError { Text(saveError).foregroundStyle(Color.offlineRed) }
             HStack {
                 Spacer()
@@ -153,29 +152,6 @@ struct ImportSheet: View {
         }
     }
 
-    private func preview(_ d: ImportDraft) -> some View {
-        let name = Binding(get: { nameOverride ?? d.name }, set: { nameOverride = $0 })
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                Text("Name").foregroundStyle(Color.textMuted).frame(width: 90, alignment: .trailing)
-                TextField("Name", text: name).font(.system(size: 12, design: .monospaced)).fieldChrome().accessibilityLabel("Name")
-            }
-            if nameOverride == nil && d.wasRenamed {
-                Text("Name taken, suggested. Edit if you like.").font(.caption).foregroundStyle(Color.textMuted).padding(.leading, 102)
-            }
-            value("Hostname", d.config.hostname)
-            value("Version URL", d.config.versionURL)
-            value("Asset URL", d.config.assetURL)
-        }
-    }
-
-    private func value(_ label: String, _ v: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(label).foregroundStyle(Color.textMuted).frame(width: 90, alignment: .trailing)
-            Text(v).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.textStrong).lineLimit(1).truncationMode(.middle)
-        }
-    }
-
     private func chooseFile() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -197,6 +173,43 @@ struct ImportSheet: View {
         case .saved: onImported(); dismiss()
         case .invalid(let issues): saveError = issues[.name]?.message ?? "Profile has invalid values."
         case .failed: saveError = "Couldn't save the profile."
+        }
+    }
+}
+
+/// Name field plus the read-only values of a draft. Shared by the import sheet and the Directory "Add server" sheet.
+/// The hostname label says where the value came from when it was defaulted from the versionURL (#46).
+struct DraftPreview: View {
+    let draft: ImportDraft
+    @Binding var name: String
+    let nameEdited: Bool
+
+    /// Wider only when the longer "Hostname (from versionURL)" label is shown, so other previews are unchanged.
+    private var labelWidth: CGFloat { draft.hostnameDefaulted ? 200 : 90 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                label("Name")
+                TextField("Name", text: $name).font(.system(size: 12, design: .monospaced)).fieldChrome().accessibilityLabel("Name")
+            }
+            if !nameEdited && draft.wasRenamed {
+                Text("Name taken, suggested. Edit if you like.").font(.caption).foregroundStyle(Color.textMuted).padding(.leading, labelWidth + 12)
+            }
+            value(draft.hostnameDefaulted ? "Hostname (from versionURL)" : "Hostname", draft.config.hostname)
+            value("Version URL", draft.config.versionURL)
+            value("Asset URL", draft.config.assetURL)
+        }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).foregroundStyle(Color.textMuted).frame(width: labelWidth, alignment: .trailing)
+    }
+
+    private func value(_ title: String, _ v: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            label(title)
+            Text(v).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.textStrong).lineLimit(1).truncationMode(.middle)
         }
     }
 }
