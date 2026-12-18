@@ -95,6 +95,14 @@ func runProfileFetchChecks() async {
     let (bin, _) = await run(.body(status: 200, Data([0xFF, 0xFE, 0x00, 0xC3, 0x28])))
     check("fetch: non-UTF-8 gives not-text", bin == .failure(.notText), "\(bin)")
 
+    for (label, body) in [("JSON", "{}"), ("JSON array", "[1]"), ("HTML", "<!doctype html><html>secret-CCC</html>"), ("padded JSON", "\n  {\"a\":1}")] {
+        let (r, _) = await run(.body(status: 200, Data(body.utf8)))
+        check("fetch: \(label) body gives not-a-cfg", r == .failure(.notCfg), "\(r)")
+        if case .failure(let e) = r { check("fetch: not-a-cfg message names the problem, no body", e.message.contains("cake.cfg") && !e.message.contains("secret-CCC")) }
+    }
+    let (kv, _) = await run(.body(status: 200, Data("not a cfg line".utf8)))
+    check("fetch: plain bad text keeps the line-number error", kv == .failure(.invalidConfig(.malformedLine(number: 1, text: ""))), "\(kv)")
+
     let bad = fetchCfg.replacingOccurrences(of: "assetURL=https://assets.example/", with: "this-line-holds-ios-secret-AAA")
     let (mal, _) = await run(.body(status: 200, Data(bad.utf8)))
     check("fetch: malformed cfg names the line, not the value",
@@ -117,7 +125,7 @@ func runProfileFetchChecks() async {
     }
     check("fetch: no error string contains a secret or body", !leaked && failuresSeen == cases.count, "failures \(failuresSeen)/\(cases.count)")
     check("fetch: error messages are short and non-empty",
-          [ProfileFetchError.invalidURL, .httpsRequired, .unreachable, .httpStatus(404), .tooLarge, .notText,
+          [ProfileFetchError.invalidURL, .httpsRequired, .unreachable, .httpStatus(404), .tooLarge, .notText, .notCfg,
            .invalidConfig(.missingKey("hostname"))].allSatisfy { !$0.message.isEmpty && $0.message.count < 80 })
     let longKey = String(repeating: "k", count: 5000)
     check("fetch: hostile key name is truncated in messages",
