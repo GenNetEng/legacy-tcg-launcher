@@ -498,6 +498,7 @@ do {
 
 await runServerProbeChecks()
 await runClientVersionChecks()
+await runFollowUpChecks()
 await runNetworkTransportChecks()
 await runModelStatusChecks()
 runProfileImportChecks()

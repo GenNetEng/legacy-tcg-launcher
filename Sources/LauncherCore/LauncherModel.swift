@@ -33,6 +33,11 @@ public final class LauncherModel {
     private let prober: ServerProbing
     private var pollTask: Task<Void, Never>?
     private var probeTasks: [UUID: Task<Void, Never>] = [:]
+    private var probeTokens: [UUID: UUID] = [:]
+    /// False while the window is inactive; edit-triggered probes wait until it is active again.
+    private var isActive = true
+    private var refreshGeneration = 0
+    private var inFlightRefreshes = 0
     /// Selection to restore when a new-profile draft is cancelled.
     private var returnSelection: UUID?
     /// Name a new draft started with; if it is still that at first save, the server's name may replace it.
@@ -107,6 +112,10 @@ public final class LauncherModel {
     /// Probes every probeable profile concurrently and stores the results. A profile that changed or was
     /// deleted while its probe was in flight keeps no result from the old values. Cancellation applies nothing.
     public func refreshStatuses() async {
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        inFlightRefreshes += 1
+        defer { inFlightRefreshes -= 1 }
         readInstalledBuild()
         let targets = profiles.compactMap { p in unsaved.contains(p.id) ? nil : Self.key(p).map { (p.id, $0) } }
         for (id, _) in targets where statuses[id] == nil { statuses[id] = ServerStatus(state: .checking) }
@@ -117,10 +126,17 @@ public final class LauncherModel {
                 group.addTask { (id, key, await prober.probe(versionURL: key.versionURL, hostname: key.hostname)) }
             }
             for await (id, key, status) in group {
-                if Task.isCancelled { if statuses[id]?.state == .checking { statuses[id] = nil } }
+                // A cancelled run only clears a checking mark if no newer run has started since.
+                if Task.isCancelled { if generation == refreshGeneration, statuses[id]?.state == .checking { statuses[id] = nil } }
                 else { apply(status, to: id, key: key) }
             }
         }
+    }
+
+    /// The Refresh button: does nothing while a refresh (poll or manual) is already in flight.
+    public func manualRefresh() async {
+        guard inFlightRefreshes == 0 else { return }
+        await refreshStatuses()
     }
 
     private func apply(_ status: ServerStatus, to id: UUID, key: ProbeKey) {
@@ -156,6 +172,7 @@ public final class LauncherModel {
 
     /// Start (window active) or stop (inactive) the poll loop: probe now, then every `pollInterval`.
     public func setActive(_ active: Bool) {
+        isActive = active
         if active {
             guard pollTask == nil else { return }
             pollTask = Task { [weak self] in
@@ -177,9 +194,26 @@ public final class LauncherModel {
         for task in Array(probeTasks.values) { await task.value }
     }
 
+    /// Number of edit-triggered probe tasks still running (for tests).
+    public var pendingProbeCount: Int { probeTasks.count }
+
     private func startProbe(_ id: UUID) {
         probeTasks[id]?.cancel()
-        probeTasks[id] = Task { [weak self] in await self?.probeOne(id) }
+        probeTokens[id] = nil
+        // Inactive window: the poll probes this profile when the window becomes active again.
+        guard isActive else { probeTasks[id] = nil; return }
+        let token = UUID()
+        probeTokens[id] = token
+        probeTasks[id] = Task { [weak self] in
+            await self?.probeOne(id)
+            self?.finishProbe(id, token)
+        }
+    }
+
+    private func finishProbe(_ id: UUID, _ token: UUID) {
+        guard probeTokens[id] == token else { return }
+        probeTasks[id] = nil
+        probeTokens[id] = nil
     }
 
     // MARK: bundle
@@ -327,7 +361,7 @@ public final class LauncherModel {
         unsaved.remove(id)
         clearStatus(id)
         suggestable.remove(id)
-        probeTasks.removeValue(forKey: id)?.cancel()
+        probeTasks.removeValue(forKey: id)?.cancel(); probeTokens[id] = nil
         let next = ProfileOps.selectionAfterDeleting(id, from: profiles.map(\.id))
         profiles.removeAll { $0.id == id }
         selectedID = next
