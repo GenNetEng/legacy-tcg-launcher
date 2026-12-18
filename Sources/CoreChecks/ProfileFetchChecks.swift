@@ -25,10 +25,6 @@ private let fetchCfg = """
 hostname=game.example
 versionURL=https://game.example/
 assetURL=https://assets.example/
-IOSAppSecret=ios-secret-AAA
-AndroidAppSecret=android-secret-BBB
-WindowsAppSecret=windows-secret-CCC
-MacAppSecret=mac-secret-DDD
 """
 
 private func urlOK(_ name: String, _ input: String, _ expected: String) {
@@ -71,6 +67,11 @@ func runProfileFetchChecks() async {
     if case .success(let d) = ok {
         check("fetch: 200 valid cfg gives draft", d.config.hostname == "game.example" && d.name == "game.example")
     } else { check("fetch: 200 valid cfg gives draft", false, "\(ok)") }
+    for (label, body) in [("no trailing newline", fetchCfg), ("trailing newline", fetchCfg + "\n")] {
+        if case .success(let d) = await run(.body(status: 200, Data(body.utf8))).0 {
+            check("fetch: 3-line snippet, \(label)", d.config.assetURL == "https://assets.example/")
+        } else { check("fetch: 3-line snippet, \(label)", false) }
+    }
     check("fetch: timeout and cap passed to transport",
           okT.timeouts == [ProfileFetcher.timeout] && okT.caps == [ProfileFetcher.maxBytes]
           && ProfileFetcher.timeout == 10 && ProfileFetcher.maxBytes == 64 * 1024)

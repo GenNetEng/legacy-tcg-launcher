@@ -9,8 +9,7 @@ final class FakeClock: @unchecked Sendable {
 }
 
 private func cfg(_ url: String, host: String = "127.0.0.1") -> CakeConfig {
-    CakeConfig(hostname: host, versionURL: url, assetURL: url, iosAppSecret: "ios-secret", androidAppSecret: "a",
-               windowsAppSecret: "w", macAppSecret: "m")
+    CakeConfig(hostname: host, versionURL: url, assetURL: url)
 }
 private let urlA = "http://127.0.0.1:8001/"
 private let urlB = "http://127.0.0.1:8002/"

@@ -91,8 +91,7 @@ func until(_ cond: @escaping @Sendable () async -> Bool) async -> Bool {
 }
 
 private func cfg(_ url: String, host: String = "127.0.0.1") -> CakeConfig {
-    CakeConfig(hostname: host, versionURL: url, assetURL: url, iosAppSecret: "i", androidAppSecret: "a",
-               windowsAppSecret: "w", macAppSecret: "m")
+    CakeConfig(hostname: host, versionURL: url, assetURL: url)
 }
 
 private let urlA = "http://127.0.0.1:8001/"

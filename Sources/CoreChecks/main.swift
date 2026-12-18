@@ -14,10 +14,6 @@ let spirit = """
 hostname=127.0.0.1
 versionURL=http://127.0.0.1:8000/
 assetURL=http://127.0.0.1:8000/
-IOSAppSecret=ios-secret
-AndroidAppSecret=android-secret
-WindowsAppSecret=windows-secret
-MacAppSecret=mac-secret
 """
 
 // MARK: CakeConfig
@@ -25,10 +21,8 @@ MacAppSecret=mac-secret
 do {
     let cfg = try CakeConfig.parse(spirit)
     check("spirit: round-trip byte-identical", cfg.serialize() == spirit)
-    check("spirit: all 7 fields parsed", cfg == CakeConfig(
-        hostname: "127.0.0.1", versionURL: "http://127.0.0.1:8000/", assetURL: "http://127.0.0.1:8000/",
-        iosAppSecret: "ios-secret", androidAppSecret: "android-secret",
-        windowsAppSecret: "windows-secret", macAppSecret: "mac-secret"))
+    check("spirit: all 3 fields parsed", cfg == CakeConfig(
+        hostname: "127.0.0.1", versionURL: "http://127.0.0.1:8000/", assetURL: "http://127.0.0.1:8000/"))
 } catch { check("spirit: parses", false, "\(error)") }
 
 // The real file is a git-ignored fixture. Missing = FAIL unless explicitly skipped.
@@ -37,7 +31,7 @@ let realPath = ProcessInfo.processInfo.environment["CORECHECKS_REAL_CFG"]
 if let data = FileManager.default.contents(atPath: realPath), let text = String(data: data, encoding: .utf8) {
     do {
         let cfg = try CakeConfig.parse(text)
-        check("real cake.cfg: round-trip byte-identical", Data(cfg.serialize().utf8) == data)
+        _ = cfg; check("real cake.cfg: parses", true) // 3 URL keys survive: DropSecretsChecks
     } catch let e as CakeConfigError {
         // Never print the error payload: it can hold a real secret.
         check("real cake.cfg: parses", false, "(error case redacted: \(String(describing: e).prefix { $0 != "(" }))")
@@ -58,13 +52,14 @@ let lines = spirit.split(separator: "\n", omittingEmptySubsequences: false).map(
 expectError("missing key rejected", lines.filter { !$0.hasPrefix("assetURL=") }.joined(separator: "\n"), .missingKey("assetURL"))
 expectError("duplicate key rejected", spirit + "\nhostname=other", .duplicateKey("hostname"))
 expectError("unknown key rejected", spirit + "\nextra=1", .unknownKey("extra"))
-expectError("malformed line rejected", spirit + "\nnoequals", .malformedLine(number: 8, text: "noequals"))
-expectError("trailing newline rejected (strict)", spirit + "\n", .malformedLine(number: 8, text: ""))
+expectError("malformed line rejected", spirit + "\nnoequals", .malformedLine(number: 4, text: "noequals"))
+expectError("trailing newline rejected (strict)", spirit + "\n", .malformedLine(number: 4, text: ""))
 expectError("CRLF rejected", spirit.replacingOccurrences(of: "\n", with: "\r\n"), .malformedLine(number: 1, text: "hostname=127.0.0.1\r"))
 expectError("empty value rejected", spirit.replacingOccurrences(of: "hostname=127.0.0.1", with: "hostname="), .emptyValue("hostname"))
 do {
-    let cfg = try CakeConfig.parse(spirit.replacingOccurrences(of: "ios-secret", with: "a=b=c"))
-    check("value containing '=' kept", cfg.iosAppSecret == "a=b=c" && cfg.serialize() == spirit.replacingOccurrences(of: "ios-secret", with: "a=b=c"))
+    let eq = spirit.replacingOccurrences(of: "127.0.0.1\n", with: "a=b=c\n")
+    let cfg = try CakeConfig.parse(eq)
+    check("value containing '=' kept", cfg.hostname == "a=b=c" && cfg.serialize() == eq)
 } catch { check("value containing '=' kept", false, "\(error)") }
 
 
@@ -122,7 +117,7 @@ do {
     let dir = tempDir()
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let file = dir.appendingPathComponent("profiles.json")
-    let garbage = Data("{not json \(sampleCfg.macAppSecret)".utf8)
+    let garbage = Data("{not json \(sampleCfg.hostname)".utf8)
     try garbage.write(to: file)
     let store = ProfileStore(directory: dir)
     expectStoreError("corrupt: list throws", .corruptStore) { _ = try store.list() }
@@ -132,7 +127,7 @@ do {
     check("corrupt: file bytes untouched", try Data(contentsOf: file) == garbage)
     var thrown = ""
     do { _ = try store.list() } catch { thrown = "\(error) \(String(reflecting: error))" }
-    check("errors carry no secrets", !thrown.isEmpty && !thrown.contains(sampleCfg.macAppSecret) && !thrown.contains("not json"))
+    check("errors carry no values", !thrown.isEmpty && !thrown.contains(sampleCfg.hostname) && !thrown.contains("not json"))
     try? FileManager.default.removeItem(at: dir.deletingLastPathComponent())
 } catch { check("corrupt: setup", false, "\(error)") }
 
@@ -172,7 +167,7 @@ do {
     var evil = sampleCfg; evil.hostname = "x\nhostname=evil"
     let fresh = ProfileStore(directory: tempDir())
     expectStoreError("config: newline in value rejected on create", .invalidConfig) { _ = try fresh.create(name: "E", config: evil) }
-    var empty = sampleCfg; empty.macAppSecret = ""
+    var empty = sampleCfg; empty.assetURL = ""
     expectStoreError("config: empty value rejected on create", .invalidConfig) { _ = try fresh.create(name: "E", config: empty) }
     try? fm.removeItem(at: dir.deletingLastPathComponent())
 } catch { check("hardening: setup", false, "\(error)") }
@@ -361,12 +356,12 @@ do {
     check("validation: empty -> required", ProfileValidation.issues(name: "A", config: c, otherNames: [])[.hostname] == .required)
     c = uiCfg; c.assetURL = "http://x/\n"
     check("validation: newline -> singleLine", ProfileValidation.issues(name: "A", config: c, otherNames: [])[.assetURL] == .singleLine)
-    c = uiCfg; c.macAppSecret = "a\rb"
-    check("validation: CR -> singleLine", ProfileValidation.issues(name: "A", config: c, otherNames: [])[.macAppSecret] == .singleLine)
+    c = uiCfg; c.versionURL = "a\rb"
+    check("validation: CR -> singleLine", ProfileValidation.issues(name: "A", config: c, otherNames: [])[.versionURL] == .singleLine)
     check("validation: blank name -> required", ProfileValidation.issues(name: "  ", config: uiCfg, otherNames: [])[.name] == .required)
     check("validation: duplicate name (case-insens) -> duplicateName",
           ProfileValidation.issues(name: "glc", config: uiCfg, otherNames: ["GLC"])[.name] == .duplicateName)
-    check("validation: '=' in secret is fine", { var d = uiCfg; d.iosAppSecret = "abc=="; return ProfileValidation.issues(name: "A", config: d, otherNames: []).isEmpty }())
+    check("validation: '=' in value is fine", { var d = uiCfg; d.hostname = "abc=="; return ProfileValidation.issues(name: "A", config: d, otherNames: []).isEmpty }())
 }
 
 // 2. play gate
@@ -502,6 +497,7 @@ await runFollowUpChecks()
 await runNetworkTransportChecks()
 await runModelStatusChecks()
 runProfileImportChecks()
+runDropSecretsChecks()
 await runEditSessionChecks()
 await runProfileFetchChecks()
 await runProfileURLImportChecks()

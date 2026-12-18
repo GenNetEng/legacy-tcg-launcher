@@ -5,10 +5,6 @@ private let importCfg = """
 hostname=game.example
 versionURL=https://game.example/
 assetURL=https://assets.example/
-IOSAppSecret=ios-secret
-AndroidAppSecret=android-secret
-WindowsAppSecret=windows-secret
-MacAppSecret=mac-secret
 """
 
 private func importError(_ name: String, _ text: String, _ expected: CakeConfigError, existing: [String] = []) {
@@ -50,9 +46,9 @@ func runProfileImportChecks() {
     } catch { check("import: whitespace tolerance", false, "\(error)") }
 
     do {
-        let withEq = importCfg.replacingOccurrences(of: "ios-secret", with: "a=b=c")
+        let withEq = importCfg.replacingOccurrences(of: "game.example\n", with: "a=b=c\n")
         let d = try ProfileImport.draft(from: withEq, existingNames: [])
-        check("import: value containing '=' kept", d.config.iosAppSecret == "a=b=c")
+        check("import: value containing '=' kept", d.config.hostname == "a=b=c")
     } catch { check("import: '=' in value", false, "\(error)") }
 
     do {
@@ -65,12 +61,12 @@ func runProfileImportChecks() {
     importError("import: missing key rejected", lines.filter { !$0.hasPrefix("assetURL=") }.joined(separator: "\n"), .missingKey("assetURL"))
     importError("import: duplicate key rejected", importCfg + "\nhostname=other", .duplicateKey("hostname"))
     importError("import: unknown key rejected", importCfg + "\nextra=1", .unknownKey("extra"))
-    importError("import: malformed line rejected", importCfg + "\nnoequals", .malformedLine(number: 8, text: ""))
-    importError("import: malformed line text is redacted (may be a secret)", importCfg + "\nhunter2-secret", .malformedLine(number: 8, text: ""))
+    importError("import: malformed line rejected", importCfg + "\nnoequals", .malformedLine(number: 4, text: ""))
+    importError("import: malformed line text is redacted (may be a secret)", importCfg + "\nhunter2-secret", .malformedLine(number: 4, text: ""))
     importError("import: empty value rejected", importCfg.replacingOccurrences(of: "hostname=game.example", with: "hostname="), .emptyValue("hostname"))
     importError("import: interior blank line rejected with its line number",
-                lines[0...2].joined(separator: "\n") + "\n\n" + lines[3...].joined(separator: "\n"),
-                .malformedLine(number: 4, text: ""))
+                lines[0...1].joined(separator: "\n") + "\n\n" + lines[2...].joined(separator: "\n"),
+                .malformedLine(number: 3, text: ""))
     do {
         _ = try ProfileImport.draft(from: "", existingNames: [])
         check("import: empty input rejected", false, "no error thrown")

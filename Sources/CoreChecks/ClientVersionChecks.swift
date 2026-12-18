@@ -153,8 +153,7 @@ private func runModelInstalledBuildChecks() async {
 private func runPlayStaysEnabledCheck() async {
     let url = "http://127.0.0.1:8001/"
     let dir = tempDir()
-    let c = CakeConfig(hostname: "127.0.0.1", versionURL: url, assetURL: url, iosAppSecret: "a", androidAppSecret: "b",
-                       windowsAppSecret: "c", macAppSecret: "d")
+    let c = CakeConfig(hostname: "127.0.0.1", versionURL: url, assetURL: url)
     guard (try? ProfileStore(directory: dir).create(name: "A", config: c)) != nil else { check("play-enabled: setup", false); return }
     let root = makeFakeBundle()
     if let d = try? PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": "2.95.0.5800"], format: .xml, options: 0) {

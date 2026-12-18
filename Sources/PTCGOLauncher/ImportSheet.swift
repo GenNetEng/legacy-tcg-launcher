@@ -13,7 +13,6 @@ struct ImportSheet: View {
     @State private var fileName: String?
     @State private var fileError: String?
     @State private var nameOverride: String?
-    @State private var reveal = false
     @State private var saveError: String?
     @State private var session: ProfileURLImport
     @State private var fetchTask: Task<Void, Never>?
@@ -44,7 +43,7 @@ struct ImportSheet: View {
             .pickerStyle(.segmented).labelsHidden().frame(width: 300)
             .onChange(of: mode) { _, m in
                 fetchTask?.cancel(); session.cancel(); session.urlText = ""
-                text = ""; fileName = nil; fileError = nil; nameOverride = nil; saveError = nil; reveal = false
+                text = ""; fileName = nil; fileError = nil; nameOverride = nil; saveError = nil
                 if m == .file { chooseFile() }
             }
             if mode == .paste {
@@ -79,9 +78,8 @@ struct ImportSheet: View {
                     .disabled(draft == nil || (draft?.name.trimmingCharacters(in: .whitespaces).isEmpty ?? true))
             }
         }
-        .onChange(of: text) { _, _ in reveal = false }
         .onChange(of: session.phase) { _, phase in
-            nameOverride = nil; reveal = false; saveError = nil
+            nameOverride = nil; saveError = nil
             switch phase {
             case .loaded: AccessibilityNotification.Announcement("Fetched. Review the profile below.").post()
             case .failed(let e): AccessibilityNotification.Announcement(e.message).post()
@@ -111,7 +109,7 @@ struct ImportSheet: View {
 
     /// The host is attacker-influenced text: appended verbatim so markdown characters in it cannot restyle the warning.
     private var warning: Text {
-        let base = Text("⚠ A cake.cfg replaces the server **and its app secrets**. Only import files from someone you trust.")
+        let base = Text("⚠ This replaces the server this profile connects to. Only import from someone you trust.")
         guard mode == .url else { return base + Text(" Nothing is sent anywhere.") }
         guard case .success(let u) = ProfileFetcher.validateURL(session.urlText), let host = u.host else {
             return base + Text(" Nothing from your profiles is sent.")
@@ -145,7 +143,7 @@ struct ImportSheet: View {
             return nil
         }
         guard case .failure(let e) = pastedParse else { return nil }
-        // Never echo values: they may be secrets.
+        // Never echo values: they may be private.
         switch e {
         case .malformedLine(let n, _): return "Line \(n): expected “key = value”."
         case .missingKey(let k): return "Missing key: \(k)."
@@ -157,7 +155,6 @@ struct ImportSheet: View {
 
     private func preview(_ d: ImportDraft) -> some View {
         let name = Binding(get: { nameOverride ?? d.name }, set: { nameOverride = $0 })
-        let secrets = [d.config.iosAppSecret, d.config.androidAppSecret, d.config.windowsAppSecret, d.config.macAppSecret]
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 Text("Name").foregroundStyle(Color.textMuted).frame(width: 90, alignment: .trailing)
@@ -169,16 +166,6 @@ struct ImportSheet: View {
             value("Hostname", d.config.hostname)
             value("Version URL", d.config.versionURL)
             value("Asset URL", d.config.assetURL)
-            HStack(alignment: .top, spacing: 12) {
-                Text("Secrets").foregroundStyle(Color.textMuted).frame(width: 90, alignment: .trailing)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(reveal ? "4 found" : "4 found, masked").foregroundStyle(Color.textStrong)
-                        Button(reveal ? "Hide" : "Reveal") { reveal.toggle() }.buttonStyle(.plain).foregroundStyle(Color.primaryHi)
-                    }
-                    if reveal { ForEach(secrets.indices, id: \.self) { Text(secrets[$0]).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.textStrong) } }
-                }
-            }
         }
     }
 

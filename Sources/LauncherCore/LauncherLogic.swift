@@ -3,16 +3,11 @@ import Foundation
 /// Editable fields of a profile, in display order.
 public enum ProfileField: String, CaseIterable, Sendable {
     case name, hostname, versionURL, assetURL
-    case iosAppSecret, androidAppSecret, windowsAppSecret, macAppSecret
 
     /// Label shown in the editor: the cake.cfg key name.
     public var displayName: String {
         switch self {
         case .name: "Name"
-        case .iosAppSecret: "IOSAppSecret"
-        case .androidAppSecret: "AndroidAppSecret"
-        case .windowsAppSecret: "WindowsAppSecret"
-        case .macAppSecret: "MacAppSecret"
         default: rawValue
         }
     }
@@ -42,8 +37,6 @@ public enum ProfileValidation {
         }
         let values: [(ProfileField, String)] = [
             (.hostname, config.hostname), (.versionURL, config.versionURL), (.assetURL, config.assetURL),
-            (.iosAppSecret, config.iosAppSecret), (.androidAppSecret, config.androidAppSecret),
-            (.windowsAppSecret, config.windowsAppSecret), (.macAppSecret, config.macAppSecret),
         ]
         for (field, value) in values {
             if value.isEmpty { out[field] = .required }

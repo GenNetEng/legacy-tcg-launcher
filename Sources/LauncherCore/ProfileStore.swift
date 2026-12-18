@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-/// Payload-free on purpose: profiles hold secrets, so errors never carry values.
+/// Payload-free on purpose: profile values are the user's server config (and 0.3.0 files may hold legacy secrets), so errors never carry values.
 public enum ProfileStoreError: Error, Equatable, Sendable {
     case corruptStore
     case notFound(UUID)
@@ -13,7 +13,7 @@ public enum ProfileStoreError: Error, Equatable, Sendable {
 
 /// JSON profile store: one `profiles.json` in an injectable directory.
 ///
-/// Secrets live in the file, so: dir 0700, file 0600 from creation (temp file
+/// The file may hold server details (and legacy secrets until the next write), so: dir 0700, file 0600 from creation (temp file
 /// is created 0600, then renamed over the target), corrupt files are never
 /// overwritten. No caching: every call reads the file. Single-process use.
 public struct ProfileStore: Sendable {

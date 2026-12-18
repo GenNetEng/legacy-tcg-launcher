@@ -10,41 +10,31 @@ public enum CakeConfigError: Error, Equatable, Sendable {
     case invalidValue(String)
 }
 
-/// The seven keys of PTCGO's `Contents/Resources/cake.cfg`.
+/// The three keys of PTCGO's `Contents/Resources/cake.cfg` the launcher manages.
 ///
 /// Format: `key=value` lines separated by `\n`, no trailing newline.
-/// `serialize()` always emits keys in the canonical order, which matches the
-/// shipped file, so `parse` then `serialize` is byte-identical for it.
+/// The shipped file also carries four app secrets (`IOSAppSecret`, `AndroidAppSecret`,
+/// `WindowsAppSecret`, `MacAppSecret`). The client does not need them (#42), so `parse`
+/// accepts and discards them, and `serialize()` never emits them. A parsed 7-line file
+/// therefore serializes to the 3 canonical lines.
 public struct CakeConfig: Codable, Equatable, Sendable {
     public var hostname: String
     public var versionURL: String
     public var assetURL: String
-    public var iosAppSecret: String
-    public var androidAppSecret: String
-    public var windowsAppSecret: String
-    public var macAppSecret: String
 
-    public init(
-        hostname: String, versionURL: String, assetURL: String,
-        iosAppSecret: String, androidAppSecret: String,
-        windowsAppSecret: String, macAppSecret: String
-    ) {
+    public init(hostname: String, versionURL: String, assetURL: String) {
         self.hostname = hostname
         self.versionURL = versionURL
         self.assetURL = assetURL
-        self.iosAppSecret = iosAppSecret
-        self.androidAppSecret = androidAppSecret
-        self.windowsAppSecret = windowsAppSecret
-        self.macAppSecret = macAppSecret
     }
 
-    static let keyOrder = [
-        "hostname", "versionURL", "assetURL",
-        "IOSAppSecret", "AndroidAppSecret", "WindowsAppSecret", "MacAppSecret",
-    ]
+    static let keyOrder = ["hostname", "versionURL", "assetURL"]
+    /// Accepted (each at most once, any value, even empty) and discarded.
+    static let discardedKeys: Set<String> = ["IOSAppSecret", "AndroidAppSecret", "WindowsAppSecret", "MacAppSecret"]
 
     public static func parse(_ text: String) throws -> CakeConfig {
         var values: [String: String] = [:]
+        var seenDiscarded = Set<String>()
         // Split on unicode scalars: Swift treats "\r\n" as one Character, so a
         // Character split would not break CRLF text.
         let lines = text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
@@ -58,6 +48,10 @@ public struct CakeConfig: Codable, Equatable, Sendable {
             }
             let key = String(line[..<eq])
             let value = String(line[line.index(after: eq)...])
+            if discardedKeys.contains(key) {
+                guard seenDiscarded.insert(key).inserted else { throw CakeConfigError.duplicateKey(key) }
+                continue
+            }
             guard keyOrder.contains(key) else { throw CakeConfigError.unknownKey(key) }
             guard values[key] == nil else { throw CakeConfigError.duplicateKey(key) }
             guard !value.isEmpty else { throw CakeConfigError.emptyValue(key) }
@@ -66,22 +60,13 @@ public struct CakeConfig: Codable, Equatable, Sendable {
         for key in keyOrder where values[key] == nil {
             throw CakeConfigError.missingKey(key)
         }
-        return CakeConfig(
-            hostname: values["hostname"]!, versionURL: values["versionURL"]!,
-            assetURL: values["assetURL"]!, iosAppSecret: values["IOSAppSecret"]!,
-            androidAppSecret: values["AndroidAppSecret"]!,
-            windowsAppSecret: values["WindowsAppSecret"]!, macAppSecret: values["MacAppSecret"]!
-        )
+        return CakeConfig(hostname: values["hostname"]!, versionURL: values["versionURL"]!, assetURL: values["assetURL"]!)
     }
 
     /// Same value rules as `parse`: non-empty, no line breaks. Call on configs
     /// that did not come through `parse` (e.g. decoded JSON, UI input).
     public func validate() throws {
-        let pairs = [
-            ("hostname", hostname), ("versionURL", versionURL), ("assetURL", assetURL),
-            ("IOSAppSecret", iosAppSecret), ("AndroidAppSecret", androidAppSecret),
-            ("WindowsAppSecret", windowsAppSecret), ("MacAppSecret", macAppSecret),
-        ]
+        let pairs = [("hostname", hostname), ("versionURL", versionURL), ("assetURL", assetURL)]
         for (key, value) in pairs {
             guard !value.isEmpty else { throw CakeConfigError.emptyValue(key) }
             guard !value.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) else {
@@ -91,10 +76,6 @@ public struct CakeConfig: Codable, Equatable, Sendable {
     }
 
     public func serialize() -> String {
-        [
-            "hostname=\(hostname)", "versionURL=\(versionURL)", "assetURL=\(assetURL)",
-            "IOSAppSecret=\(iosAppSecret)", "AndroidAppSecret=\(androidAppSecret)",
-            "WindowsAppSecret=\(windowsAppSecret)", "MacAppSecret=\(macAppSecret)",
-        ].joined(separator: "\n")
+        ["hostname=\(hostname)", "versionURL=\(versionURL)", "assetURL=\(assetURL)"].joined(separator: "\n")
     }
 }
