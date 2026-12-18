@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.5.0] - 2026-12-18
+
+### Added
+- Directory view: a Servers | Directory switch at the top of the sidebar. Add a listing by URL (a small JSON file someone hosts with a `name` and a `servers` list of `name`, `hostname`, `versionURL`, `assetURL`), open it to see its servers with live status and latency, and Add one as a normal profile through the import preview. One-time trust warning when adding a listing; failed listings show one short reason and Retry.
+- Listings are fetched live each time they are opened, never cached, with no polling. Each listed server is probed once (read-only, 2 s, at most 8 at a time); Refresh probes again. Limits: 64 KB, 100 servers, 20 saved listings, https only (plain http for loopback), redirects refused, one bad entry fails the whole listing. Listing URLs are saved in `settings.json` (an older launcher ignores the new key). Format and hosting notes: `docs/listing-format.md`.
+- `ServerListing`, `ListingFetcher`, `ListingBrowser` and listing settings in `LauncherCore`.
+
+### Changed
+- Import: a `cake.cfg` that omits `hostname` now imports with the host of its `versionURL`, and the preview labels it "Hostname (from versionURL)". An explicit hostname always wins; the strict parser is unchanged (#46).
+- `CoreChecks` grows from 478 to 647 checks.
+
+### Known limitations
+- The Directory UI is verified in offscreen renders only; the packaged app has not been hand-checked.
+- No built-in or public listing exists; a listing can point the game at any server, so only add ones you trust. Listings are untested against a real third-party host.
+- Deferred review items are in issue #78.
+
 ## [0.4.1] - 2026-12-18
 
 ### Changed
