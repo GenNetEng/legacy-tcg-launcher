@@ -35,7 +35,8 @@ Snapshot after the MVP 0.3.0 release (2026-12-18); last shipped is MVP 0.3.0, pr
 - POC (MVP 0.1.0): done (core package, profile store, cfg writer, launcher, SwiftUI app, local packaging).
 - MVP 0.2.0: done (server probe, polling, file/paste import, approved layout, SwiftUI wiring).
 - MVP 0.3.0: done, tagged v0.3.0 and released as a GitHub release (client version warning plus probe, polling and import follow-ups). The owner's hand check of the packaged app is still outstanding.
-- Not scheduled: import from a server URL (needs a network spec); slice 2, player count and a real declared server name, which needs a new public route on the test server's upstream software (a third-party change and a hard stop).
+- MVP 0.4.0 (in progress): import a profile from a server URL (shipped in PR #41, unreleased) and drop the four app secrets from profiles, written cfg, edit form and import preview (#42, plan amendment awaiting approval; `docs/superpowers/plans/2026-12-18-mvp-0.4.0-url-import.md`). The Design section above changes when #42 ships.
+- Not scheduled: slice 2, player count and a real declared server name, which needs a new public route on the test server's upstream software (a third-party change and a hard stop).
 
 ## Change Log
 - 0.3.0 (2026-12-18): client version warning. The Play tab shows an amber card when the server's latest client build differs from the installed game; Play is never blocked. Also fixed probe and polling edge cases (refresh overlap, probe bookkeeping, inactive-window probes, stale checking marks) and import polish (rename hint, bidi characters in names). 396 automated checks pass; the card was verified in an offscreen render only.
