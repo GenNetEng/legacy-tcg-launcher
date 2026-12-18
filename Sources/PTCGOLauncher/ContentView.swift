@@ -200,7 +200,8 @@ private struct PlayHero: View {
         if let p = model.selectedProfile {
             TimelineView(.periodic(from: .now, by: 5)) { timeline in
                 let pres = ServerStatusPresentation(status: model.statuses[p.id], hostname: p.config.hostname,
-                                                    checkedAt: model.checkedAt[p.id], now: timeline.date)
+                                                    checkedAt: model.checkedAt[p.id], now: timeline.date,
+                                                    installedBuild: model.installedBuild)
                 VStack(alignment: .leading, spacing: 14) {
                     Text(p.name).font(.system(size: 32, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color.textStrong).lineLimit(1)
@@ -213,6 +214,20 @@ private struct PlayHero: View {
                     .background(Capsule().fill(Color.bg.opacity(0.7)))
                     .overlay(Capsule().strokeBorder(Color.hairlineStrong))
                     .accessibilityElement(children: .ignore).accessibilityLabel(pres.accessibilityLabel)
+                    if let warning = pres.versionWarning {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.warnYellow).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(warning.title).fontWeight(.semibold).foregroundStyle(Color.textStrong)
+                                Text(warning.summary).foregroundStyle(Color.textStrong)
+                                Text(warning.note).foregroundStyle(Color.textMuted)
+                            }
+                        }
+                        .padding(12).frame(maxWidth: 520, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.warnYellow.opacity(0.1)))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.warnYellow.opacity(0.5)))
+                        .accessibilityElement(children: .ignore).accessibilityLabel(warning.accessibilityLabel)
+                    }
                     if let reason = pres.reasonText {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(reason).fontWeight(.semibold).foregroundStyle(Color.textStrong)

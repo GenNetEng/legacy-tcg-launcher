@@ -11,6 +11,8 @@ public final class LauncherModel {
     public private(set) var banner: String?
     public private(set) var bundle: GameBundle?
     public private(set) var bundleError: BundleError?
+    /// Build number of the installed game, nil when unknown. Re-read on bundle change and each status refresh.
+    public private(set) var installedBuild: Int?
     public private(set) var bundleURL: URL
     public private(set) var gameRunning = false
     public private(set) var isLaunching = false
@@ -105,6 +107,7 @@ public final class LauncherModel {
     /// Probes every probeable profile concurrently and stores the results. A profile that changed or was
     /// deleted while its probe was in flight keeps no result from the old values. Cancellation applies nothing.
     public func refreshStatuses() async {
+        readInstalledBuild()
         let targets = profiles.compactMap { p in unsaved.contains(p.id) ? nil : Self.key(p).map { (p.id, $0) } }
         for (id, _) in targets where statuses[id] == nil { statuses[id] = ServerStatus(state: .checking) }
         let prober = self.prober
@@ -188,7 +191,12 @@ public final class LauncherModel {
         if saveFailed { status = Status(text: "Couldn't save the bundle path (I/O error).", kind: .error) }
     }
 
+    private func readInstalledBuild() {
+        installedBuild = bundle.flatMap { ClientVersion.installedBuild(bundle: $0.root) }
+    }
+
     private func applyBundle() {
+        defer { readInstalledBuild() }
         do {
             bundle = try BundleLocator.validate(bundleURL); bundleError = nil
             if status.kind == .error, status.text.hasPrefix("Bundle") || status.text.hasPrefix("Not a PTCGO")
