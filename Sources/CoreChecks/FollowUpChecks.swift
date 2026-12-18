@@ -6,8 +6,7 @@ private let urlA = "http://127.0.0.1:8001/"
 private let urlNew = "http://127.0.0.1:8009/"
 
 private func cfg(_ url: String) -> CakeConfig {
-    CakeConfig(hostname: "127.0.0.1", versionURL: url, assetURL: url, iosAppSecret: "a", androidAppSecret: "b",
-               windowsAppSecret: "c", macAppSecret: "d")
+    CakeConfig(hostname: "127.0.0.1", versionURL: url, assetURL: url)
 }
 
 private struct Rig {
@@ -68,10 +67,6 @@ private func runImportFollowUpChecks() {
     hostname=127.0.0.1
     versionURL=http://127.0.0.1:8000/
     assetURL=http://127.0.0.1:8000/
-    IOSAppSecret=a
-    AndroidAppSecret=b
-    WindowsAppSecret=c
-    MacAppSecret=d
     """
     func draft(_ name: String?, existing: [String] = []) -> ImportDraft? {
         try? ProfileImport.draft(from: text, existingNames: existing, suggestedName: name)

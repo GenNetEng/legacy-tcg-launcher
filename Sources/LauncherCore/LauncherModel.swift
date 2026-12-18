@@ -330,8 +330,7 @@ public final class LauncherModel {
 
     public func addProfile() {
         guard !isEditing else { return }
-        let blank = CakeConfig(hostname: "", versionURL: "", assetURL: "", iosAppSecret: "",
-                               androidAppSecret: "", windowsAppSecret: "", macAppSecret: "")
+        let blank = CakeConfig(hostname: "", versionURL: "", assetURL: "")
         let p = Profile(name: ProfileOps.newName(existing: profiles.map(\.name)), config: blank)
         profiles.append(p)
         unsaved.insert(p.id)

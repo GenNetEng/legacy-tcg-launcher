@@ -25,10 +25,6 @@ private let fetchCfg = """
 hostname=game.example
 versionURL=https://game.example/
 assetURL=https://assets.example/
-IOSAppSecret=ios-secret-AAA
-AndroidAppSecret=android-secret-BBB
-WindowsAppSecret=windows-secret-CCC
-MacAppSecret=mac-secret-DDD
 """
 
 private func urlOK(_ name: String, _ input: String, _ expected: String) {
