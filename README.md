@@ -24,4 +24,4 @@ Note: in a File Provider folder (e.g. `~/Documents`) macOS re-adds a `com.apple.
 ./package-release.sh --verify ZIP    # check an existing zip
 ```
 
-The script never uploads. It checks that the signature survives extraction with both `unzip` and `ditto`, that the zip has no `._*` entries, and that the binary is arm64. Publish by hand with `gh release create`.
+`--skip-build` packages the existing `dist/PTCGOLauncher.app`. The script never uploads. It checks that the signature survives extraction with both `unzip` and `ditto`, that the zip has no `._*` entries, that the binary is arm64, and that the zip's version matches the app's. Publish by hand with `gh release create`.

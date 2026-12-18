@@ -5,6 +5,11 @@
 #   ./package-release.sh --verify ZIP   only verify an existing zip
 # Never uploads anything; prints the gh command to run by hand.
 set -euo pipefail
+
+# Resolve a --verify path against the caller's directory before changing into the repo.
+if [ "${1:-}" = "--verify" ] && [ $# -eq 2 ]; then
+    case "$2" in /*) ;; *) set -- "$1" "$PWD/$2" ;; esac
+fi
 cd "$(dirname "$0")"
 
 APP_NAME="PTCGOLauncher"
@@ -12,31 +17,33 @@ APP_NAME="PTCGOLauncher"
 # Extract ZIP with both unzip and ditto; the signature must verify after each, no AppleDouble
 # (._*) entries may be present, and the binary must be arm64. Prints the app's version.
 verify_zip() {
-    local zip="$1" tmp
+    local zip="$1" listing
     [ -f "$zip" ] || { echo "no such file: $zip" >&2; return 1; }
-    if unzip -Z1 "$zip" | grep -qE '(^|/)\._|__MACOSX'; then
+    # List first so a corrupt zip fails hard (set -e); grep -q in a pipe could hide that via SIGPIPE.
+    listing="$(unzip -Z1 "$zip")"
+    if grep -qE '(^|/)\._|__MACOSX' <<<"$listing"; then
         echo "FAIL: $zip contains AppleDouble entries (._* or __MACOSX)" >&2
         return 1
     fi
     tmp="$(mktemp -d "${TMPDIR:-/tmp}/ptcgo-verify.XXXXXX")"
+    trap '[ -z "${tmp:-}" ] || rm -rf "$tmp"' EXIT
     mkdir "$tmp/unzip" "$tmp/ditto"
     unzip -q "$zip" -d "$tmp/unzip"
     ditto -x -k "$zip" "$tmp/ditto"
     local method
     for method in unzip ditto; do
         local app="$tmp/$method/$APP_NAME.app"
-        [ -d "$app" ] || { echo "FAIL: $method extract has no $APP_NAME.app" >&2; rm -rf "$tmp"; return 1; }
-        if ! codesign --verify --strict "$app" 2>/dev/null; then
+        [ -d "$app" ] || { echo "FAIL: $method extract has no $APP_NAME.app" >&2; return 1; }
+        if ! codesign --verify --strict "$app"; then
             echo "FAIL: signature invalid after $method extract" >&2
-            rm -rf "$tmp"; return 1
+            return 1
         fi
     done
     local app="$tmp/ditto/$APP_NAME.app"
     local archs
     archs="$(lipo -archs "$app/Contents/MacOS/$APP_NAME")"
-    [ "$archs" = "arm64" ] || { echo "FAIL: expected arm64, got '$archs'" >&2; rm -rf "$tmp"; return 1; }
+    [ "$archs" = "arm64" ] || { echo "FAIL: expected arm64, got '$archs'" >&2; return 1; }
     VERIFIED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
-    rm -rf "$tmp"
 }
 
 if [ "${1:-}" = "--verify" ]; then
@@ -46,6 +53,7 @@ if [ "${1:-}" = "--verify" ]; then
     exit 0
 fi
 
+[ $# -le 1 ] || { echo "usage: $0 [--skip-build | --verify ZIP]" >&2; exit 2; }
 SKIP_BUILD=0
 case "${1:-}" in
     "") ;;
@@ -55,6 +63,7 @@ esac
 
 APP="dist/$APP_NAME.app"
 if [ "$SKIP_BUILD" -eq 0 ]; then
+    # Remove the old app first so the fallback below can never pick up a stale build.
     rm -rf "$APP"
     # In a File Provider folder (e.g. ~/Documents) macOS can re-add FinderInfo right after the build,
     # so build-app.sh's last verify fails. Accept that only if the signature is fine once stripped.
@@ -79,4 +88,4 @@ verify_zip "$ZIP"
 
 echo "Packaged and verified: $ZIP"
 cat "$ZIP.sha256"
-echo "Publish by hand, e.g.: gh release create v$VERSION --prerelease --notes-file NOTES.md $ZIP $ZIP.sha256"
+echo "Publish by hand, e.g.: gh release create v$VERSION --prerelease --notes-file <notes.md> $ZIP $ZIP.sha256"
