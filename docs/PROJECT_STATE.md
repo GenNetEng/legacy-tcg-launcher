@@ -1,6 +1,6 @@
 # Project State: GenNetEng's Legacy TCG Launcher
 
-Snapshot at the MVP 0.4.0 close (2026-12-18); last shipped is MVP 0.4.0, previous is MVP 0.3.0, then MVP 0.2.0 and POC 0.1.0. Self-contained for readers without repo access.
+Snapshot at the MVP 0.4.0 close (2026-12-18); last shipped is MVP 0.4.0 (patch 0.4.1), previous is MVP 0.3.0, then MVP 0.2.0 and POC 0.1.0. Self-contained for readers without repo access.
 
 ## Architecture
 - macOS-only native app (Swift 6, SwiftPM, no Xcode; Command Line Tools only). Three targets: `LauncherCore` (library: config parsing, profile storage, bundle validation, cfg writing, launching, server status probing, client version comparison, profile import (paste, file, URL fetch), edit-session state, status presentation), `PTCGOLauncher` (SwiftUI app), `CoreChecks` (dependency-free test executable; XCTest is unavailable without Xcode).
@@ -36,11 +36,12 @@ Snapshot at the MVP 0.4.0 close (2026-12-18); last shipped is MVP 0.4.0, previou
 - POC (MVP 0.1.0): done (core package, profile store, cfg writer, launcher, SwiftUI app, local packaging).
 - MVP 0.2.0: done (server probe, polling, file/paste import, approved layout, SwiftUI wiring).
 - MVP 0.3.0: done, tagged v0.3.0 and released as a GitHub release (client version warning plus probe, polling and import follow-ups). The owner's hand check of the packaged app is still outstanding.
-- MVP 0.4.0: done, pending tag v0.4.0 and release on owner approval (URL import plus dropping the four app secrets).
+- MVP 0.4.0: done, tagged v0.4.0 and released (URL import plus dropping the four app secrets). Patch 0.4.1 adds a clearer URL import error..
 - Next candidate: default hostname from versionURL on import (follow-up issue #46).
 - Not scheduled: slice 2, player count and a real declared server name, which needs a new public route on the test server's upstream software (a third-party change and a hard stop).
 
 ## Change Log
+- 0.4.1 (2026-12-18): URL import shows a clear "didn't return a cake.cfg" message for JSON or HTML responses. 478 checks.
 - 0.4.0 (2026-12-18): import a profile from a server URL (third source in the import sheet), and the four app secrets are removed from profiles, the written cfg, the edit form and the import preview. Play now writes a 3-line cfg. 469 automated checks pass. Verified live on loopback against a local web server: 3- and 7-line imports, 404, oversize and 302 refusals, and Play into a copy of the game bundle (3 lines written, original 7 lines kept in the backup). Not verified: third-party https servers and the packaged app UI.
 - 0.3.0 (2026-12-18): client version warning. The Play tab shows an amber card when the server's latest client build differs from the installed game; Play is never blocked. Also fixed probe and polling edge cases (refresh overlap, probe bookkeeping, inactive-window probes, stale checking marks) and import polish (rename hint, bidi characters in names). 396 automated checks pass; the card was verified in an offscreen render only.
 - 0.2.0 (2026-12-17): live server status, dark launcher window and import from a pasted or chosen `cake.cfg`. 309 checks.
