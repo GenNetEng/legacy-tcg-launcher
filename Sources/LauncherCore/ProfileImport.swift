@@ -6,11 +6,14 @@ public struct ImportDraft: Equatable, Sendable {
     public var config: CakeConfig
     /// True when the wanted name was taken and a numbered variant was chosen instead.
     public var wasRenamed: Bool
+    /// True when the text had no `hostname` and it was taken from the versionURL's host (#46). The preview says so.
+    public var hostnameDefaulted: Bool
 
-    public init(name: String, config: CakeConfig, wasRenamed: Bool = false) {
+    public init(name: String, config: CakeConfig, wasRenamed: Bool = false, hostnameDefaulted: Bool = false) {
         self.name = name
         self.config = config
         self.wasRenamed = wasRenamed
+        self.hostnameDefaulted = hostnameDefaulted
     }
 }
 
@@ -30,15 +33,37 @@ public enum ProfileImport {
     /// Throws the existing `CakeConfigError`s. `malformedLine.text` is always redacted to "" (the line may hold a secret).
     public static func draft(from text: String, existingNames: [String], suggestedName: String? = nil) throws -> ImportDraft {
         let config: CakeConfig
-        do { config = try CakeConfig.parse(normalize(text)) }
-        catch CakeConfigError.malformedLine(let number, _) {
+        var hostnameDefaulted = false
+        let normalized = normalize(text)
+        do {
+            do { config = try CakeConfig.parse(normalized) }
+            catch CakeConfigError.missingKey("hostname") {
+                // #46: take the host from versionURL; an explicit hostname (even empty) never reaches this branch.
+                guard let host = versionHost(in: normalized) else { throw CakeConfigError.missingKey("hostname") }
+                config = try CakeConfig.parse("hostname=\(host)\n" + normalized)
+                hostnameDefaulted = true
+            }
+        } catch CakeConfigError.malformedLine(let number, _) {
             // The offending line may be a pasted secret: keep the line number, drop the text.
             throw CakeConfigError.malformedLine(number: number, text: "")
         }
         try config.validate()
         let base = singleLine(suggestedName) ?? singleLine(config.hostname) ?? "Imported profile"
         let name = ProfileOps.uniqueName(base, existing: existingNames)
-        return ImportDraft(name: name, config: config, wasRenamed: name != base)
+        return ImportDraft(name: name, config: config, wasRenamed: name != base, hostnameDefaulted: hostnameDefaulted)
+    }
+
+    /// Host (no port, no brackets) of the `versionURL=` line, or nil. Lines are already trimmed and LF-separated.
+    private static func versionHost(in normalized: String) -> String? {
+        for line in normalized.split(separator: "\n", omittingEmptySubsequences: false) where line.hasPrefix("versionURL=") {
+            let value = String(line.dropFirst("versionURL=".count))
+            guard var host = URLComponents(string: value)?.host else { return nil }
+            if host.hasPrefix("[") && host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+            guard !host.isEmpty,
+                  !host.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) }) else { return nil }
+            return host
+        }
+        return nil
     }
 
     private static func normalize(_ text: String) -> String {
