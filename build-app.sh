@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 APP_NAME="PTCGOLauncher"
 BUNDLE_ID="local.ptcgo.PTCGOLauncher"
 VERSION="0.5.0"
+DISPLAY_NAME="SparkLab's Legacy TCG Launcher" # keep equal to AppInfo.displayName (CoreChecks verifies)
 
 swift build -c release --product "$APP_NAME"
 BIN_DIR="$(swift build -c release --product "$APP_NAME" --show-bin-path)"
@@ -22,8 +23,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>$APP_NAME</string>
-    <key>CFBundleDisplayName</key><string>GenNetEng's Legacy TCG Launcher</string>
+    <key>CFBundleName</key><string>$DISPLAY_NAME</string>
+    <key>CFBundleDisplayName</key><string>$DISPLAY_NAME</string>
     <key>CFBundleExecutable</key><string>$APP_NAME</string>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
     <key>CFBundlePackageType</key><string>APPL</string>

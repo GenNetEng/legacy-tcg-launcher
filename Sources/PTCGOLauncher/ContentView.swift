@@ -6,6 +6,7 @@ private enum Tab { case play, edit }
 
 struct ContentView: View {
     @Bindable var model: LauncherModel
+    @Binding var showHowItWorks: Bool
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab: Tab = .play
     @State private var confirmDelete = false
@@ -53,6 +54,7 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in model.setActive(phase == .active) }
         .onChange(of: model.isEditing) { _, editing in if !editing { tab = .play } }
         .sheet(isPresented: $showImport) { ImportSheet(model: model, onImported: { tab = .play }) }
+        .sheet(isPresented: $showHowItWorks) { HowItWorksSheet() }
         .confirmationDialog("Delete “\(model.selectedProfile?.name ?? "")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { model.deleteSelected() }
             Button("Cancel", role: .cancel) {}
