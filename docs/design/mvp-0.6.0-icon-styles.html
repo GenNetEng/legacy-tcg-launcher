@@ -1,0 +1,39 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>SparkLab launcher icon: styles</title>
+<style>
+body{margin:0;padding:26px 30px;background:#0d1210;color:#c4d1cc;font:14px -apple-system,Helvetica,sans-serif;width:1240px}
+h1{font-size:20px;color:#e4ede8;margin:0 0 4px}p.sub{margin:0 0 20px;color:#8fa39b}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{background:#131a16;border:1px solid #2a3730;border-radius:10px;padding:14px}
+.card h2{font-size:15px;color:#e4ede8;margin:0 0 2px}.card p{margin:0 0 10px;color:#8fa39b;font-size:12.5px;min-height:34px}
+.big{display:flex;justify-content:center;margin-bottom:10px}
+.sz{display:flex;align-items:flex-end;gap:12px;padding:8px 10px;border-radius:8px;margin-top:6px}
+.dk{background:#1b1f1d}.lt{background:#e9ecea}
+.sz span{font-size:10px;display:block;text-align:center;margin-top:2px;color:#7d8f88}.lt span{color:#555}
+.sz>div{text-align:center}
+</style></head><body>
+<h1>Launcher icon: 6 styles</h1>
+<p class="sub">Each mixes an app cue (card, play, power, server, hex badge, flask) with SparkLab (coil, rays, steel, copper). No lettering, no game imagery. Pick a direction or two to refine.</p>
+<div class="grid" id="g"></div>
+<script>
+const T='#5a9e8a',T2='#6fb39f',S='#aebfb8',S2='#7d918a',CU='#c98a5a',D='#0f1713';
+function rays(a,r1,r2,w,col,cx=50,cy=34){return a.map(d=>{const c=Math.cos(d*Math.PI/180),s=Math.sin(d*Math.PI/180);return `<line x1="${cx+r1*c}" y1="${cy-r1*s}" x2="${cx+r2*c}" y2="${cy-r2*s}" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`}).join('')}
+const tile=(i,id,bg)=>`<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg||'#16201b'}"/><stop offset="1" stop-color="#0a0e0c"/></linearGradient></defs><rect x="2" y="2" width="96" height="96" rx="22" fill="url(#g${id})" stroke="#2a3730" stroke-width="1.5"/>${i}</svg>`;
+const mini=(cx,cy,s)=>`<g transform="translate(${cx} ${cy}) scale(${s}) translate(-50 -50)">${rays([210,250,290,330,180,0],14,22,4,T,50,40)}<circle cx="50" cy="40" r="8" fill="none" stroke="${S}" stroke-width="4.4"/><rect x="46" y="49" width="8" height="26" fill="${S2}"/><rect x="42" y="56" width="16" height="5" rx="2.5" fill="${CU}"/><rect x="42" y="65" width="16" height="5" rx="2.5" fill="${CU}"/></g>`;
+const V={
+card:id=>tile(`<g transform="rotate(-8 50 52)"><rect x="25" y="14" width="50" height="72" rx="8" fill="#131a16" stroke="${S}" stroke-width="3.4"/><rect x="31" y="20" width="38" height="60" rx="4" fill="none" stroke="${S2}" stroke-width="1.4"/></g>${mini(50,52,.62)}<circle cx="35" cy="26" r="3" fill="${CU}" transform="rotate(-8 50 52)"/>`,id),
+play:id=>tile(`${rays([100,135,45,170,10],30,40,4.2,T,52,52)}<path d="M36 28 L72 52 L36 76 Z" fill="${T}" stroke="${T}" stroke-width="8" stroke-linejoin="round"/><circle cx="36" cy="28" r="5" fill="${CU}"/><path d="M33 40 L33 64" stroke="${D}" stroke-width="3" stroke-linecap="round" opacity=".35"/>`,id),
+power:id=>tile(`<path d="M36 26 A28 28 0 1 0 64 26" fill="none" stroke="${S}" stroke-width="6" stroke-linecap="round"/><rect x="47" y="14" width="6" height="30" rx="3" fill="${CU}"/><circle cx="50" cy="52" r="7" fill="${T}"/>${rays([30,60,120,150],12,19,3.4,T,50,52)}`,id),
+server:id=>tile(`<rect x="22" y="60" width="56" height="14" rx="4" fill="${S}"/><rect x="22" y="77" width="56" height="12" rx="4" fill="${S2}"/><circle cx="31" cy="67" r="2.6" fill="${T}"/><circle cx="31" cy="83" r="2.4" fill="${CU}"/><rect x="48" y="30" width="4" height="30" fill="${S2}"/><rect x="45" y="40" width="10" height="4" rx="2" fill="${CU}"/><circle cx="50" cy="24" r="8" fill="${S}"/>${rays([205,240,300,335,175,5],12,21,3.6,T,50,24)}`,id),
+hex:id=>tile(`<path d="M50 10 L84 30 V70 L50 90 L16 70 V30 Z" fill="#131a16" stroke="${CU}" stroke-width="3.6" stroke-linejoin="round"/><path d="M50 18 L77 34 V66 L50 82 L23 66 V34 Z" fill="none" stroke="${S2}" stroke-width="1.4"/>${mini(50,52,.66)}`,id),
+flask:id=>tile(`${rays([100,130,70,160,20],27,36,3.8,T,50,34)}<path d="M42 22 H58 M45 22 V42 L26 78 Q23 86 32 86 H68 Q77 86 74 78 L55 42 V22" fill="none" stroke="${S}" stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M33 68 Q50 60 67 68 L72 78 Q74 84 68 84 H32 Q26 84 28 78 Z" fill="${T}"/><circle cx="44" cy="76" r="2.4" fill="${D}" opacity=".5"/><circle cx="56" cy="72" r="1.8" fill="${D}" opacity=".5"/><circle cx="50" cy="48" r="3.4" fill="${CU}"/>`,id)};
+const info=[['card','1 · Card and coil','TCG cue: a blank tilted card (no game art) carrying the coil mark, copper corner pip.'],
+['play','2 · Spark play','Launch cue: rounded play triangle, sparks off the apex, copper pip. Simplest, boldest at 16 px.'],
+['power','3 · Power ring','Start cue: power-button ring with a copper coil stem and a teal spark node. Reads as "turn it on".'],
+['server','4 · Server stack','Server cue: two rack units with LEDs under a coil and sphere throwing rays. Says "connect to servers".'],
+['hex','5 · Hex badge','Industrial: copper-rimmed steel nut with the coil mark inside. Closest to a lab badge.'],
+['flask','6 · Flask and spark','Lab cue: steel flask, teal liquid, spark rays above. Friendliest, least like the old logo.']];
+let h='';
+for(const [k,t,d] of info){const row=cls=>`<div class="sz ${cls}">${[96,48,32,16].map(s=>`<div><div style="width:${s}px;height:${s}px">${V[k](k+cls+s)}</div><span>${s}</span></div>`).join('')}</div>`;
+h+=`<div class="card"><h2>${t}</h2><p>${d}</p><div class="big"><div style="width:190px;height:190px">${V[k](k+'b')}</div></div>${row('dk')}${row('lt')}</div>`}
+document.getElementById('g').innerHTML=h;
+</script></body></html>
