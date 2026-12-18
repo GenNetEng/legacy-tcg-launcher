@@ -9,6 +9,8 @@ public enum ProfileFetchError: Error, Equatable, Sendable {
     case notText
     case invalidConfig(CakeConfigError)
 
+    private static func short(_ key: String) -> String { key.count > 40 ? String(key.prefix(40)) + "…" : key }
+
     /// One short reason. Never carries a response body or any config value.
     public var message: String {
         switch self {
@@ -21,10 +23,11 @@ public enum ProfileFetchError: Error, Equatable, Sendable {
         case .invalidConfig(let e):
             switch e {
             case .malformedLine(let n, _): return "Line \(n): expected “key = value”."
-            case .missingKey(let k): return "Missing key: \(k)."
-            case .duplicateKey(let k): return "Duplicate key: \(k)."
-            case .unknownKey(let k): return "Unknown key: \(k)."
-            case .emptyValue(let k), .invalidValue(let k): return "Invalid value for \(k)."
+            // Key names come from a remote body: cap their length.
+            case .missingKey(let k): return "Missing key: \(Self.short(k))."
+            case .duplicateKey(let k): return "Duplicate key: \(Self.short(k))."
+            case .unknownKey(let k): return "Unknown key: \(Self.short(k))."
+            case .emptyValue(let k), .invalidValue(let k): return "Invalid value for \(Self.short(k))."
             }
         }
     }
@@ -70,6 +73,6 @@ public struct ProfileFetcher: Sendable {
         guard let text = String(data: response.body, encoding: .utf8) else { return .failure(.notText) }
         do { return .success(try ProfileImport.draft(from: text, existingNames: existingNames)) }
         catch let e as CakeConfigError { return .failure(.invalidConfig(e)) }
-        catch { return .failure(.invalidConfig(.malformedLine(number: 0, text: ""))) }
+        catch { return .failure(.notText) }
     }
 }

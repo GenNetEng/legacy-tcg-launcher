@@ -118,6 +118,10 @@ func runProfileFetchChecks() async {
     check("fetch: error messages are short and non-empty",
           [ProfileFetchError.invalidURL, .httpsRequired, .unreachable, .httpStatus(404), .tooLarge, .notText,
            .invalidConfig(.missingKey("hostname"))].allSatisfy { !$0.message.isEmpty && $0.message.count < 80 })
+    let longKey = String(repeating: "k", count: 5000)
+    check("fetch: hostile key name is truncated in messages",
+          ProfileFetchError.invalidConfig(.unknownKey(longKey)).message.count < 80
+          && ProfileFetchError.invalidConfig(.duplicateKey(longKey)).message.count < 80)
     check("fetch: status message names the code", ProfileFetchError.httpStatus(404).message.contains("404"))
     check("fetch: invalid url never reaches transport", await {
         let t = RecordingTransport(.fail)
@@ -206,6 +210,16 @@ func runProfileURLImportChecks() async {
     gate2.release()
     await inflight.value
     await MainActor.run { check("url import: cancel mid-flight leaves idle, no draft", c.phase == .idle, "\(c.phase)") }
+
+    // task cancelled without session.cancel(): must not stay stuck in fetching
+    let gate3 = GatedTransport(reply: fetchCfg)
+    let k = await MainActor.run { ProfileURLImport(fetcher: ProfileFetcher(transport: gate3)) }
+    await MainActor.run { k.urlText = goodURL }
+    let doomed = Task { await k.fetch(existingNames: []) }
+    await waitUntil { k.phase == .fetching }
+    doomed.cancel()
+    await doomed.value
+    await MainActor.run { check("url import: cancelled task does not leave fetching stuck", k.phase == .idle && k.canFetch, "\(k.phase)") }
 
     // retry after failure, then success; names passed through for uniqueness
     let again = await MainActor.run { ProfileURLImport(fetcher: ProfileFetcher(transport: RecordingTransport(.body(status: 200, Data(fetchCfg.utf8))))) }

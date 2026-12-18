@@ -36,7 +36,8 @@ public final class ProfileURLImport {
         let mine = generation
         phase = .fetching
         let result = await fetcher.fetch(urlText: urlText, existingNames: existingNames)
-        guard mine == generation, !Task.isCancelled else { return } // cancelled or superseded: drop the result
+        guard mine == generation else { return } // superseded by cancel(): drop the result
+        if Task.isCancelled { phase = .idle; return } // task cancelled without cancel(): do not stay stuck
         switch result {
         case .success(let draft): phase = .loaded(draft)
         case .failure(let error): phase = .failed(error)

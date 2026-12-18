@@ -64,7 +64,7 @@ struct ImportSheet: View {
             }
             if let failure { Label(failure, systemImage: "xmark").foregroundStyle(Color.offlineRed) }
             if let fileError { Label(fileError, systemImage: "xmark").foregroundStyle(Color.offlineRed) }
-            Text(LocalizedStringKey(warning))
+            warning
                 .foregroundStyle(Color(hex: 0xE8D88A)).padding(.horizontal, 10).padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.warnYellow.opacity(0.08)))
@@ -80,7 +80,14 @@ struct ImportSheet: View {
             }
         }
         .onChange(of: text) { _, _ in reveal = false }
-        .onChange(of: session.phase) { _, _ in nameOverride = nil; reveal = false; saveError = nil }
+        .onChange(of: session.phase) { _, phase in
+            nameOverride = nil; reveal = false; saveError = nil
+            switch phase {
+            case .loaded: AccessibilityNotification.Announcement("Fetched. Review the profile below.").post()
+            case .failed(let e): AccessibilityNotification.Announcement(e.message).post()
+            default: break
+            }
+        }
         .onDisappear { fetchTask?.cancel(); session.cancel() }
         .font(.system(size: 13))
         .padding(18).frame(width: 520).background(Color.surface)
@@ -102,28 +109,27 @@ struct ImportSheet: View {
         return nil
     }
 
-    private var warning: String {
-        let base = "⚠ A cake.cfg replaces the server **and its app secrets**. Only import files from someone you trust."
-        guard mode == .url else { return base + " Nothing is sent anywhere." }
+    /// The host is attacker-influenced text: appended verbatim so markdown characters in it cannot restyle the warning.
+    private var warning: Text {
+        let base = Text("⚠ A cake.cfg replaces the server **and its app secrets**. Only import files from someone you trust.")
+        guard mode == .url else { return base + Text(" Nothing is sent anywhere.") }
         guard case .success(let u) = ProfileFetcher.validateURL(session.urlText), let host = u.host else {
-            return base + " Nothing from your profiles is sent."
+            return base + Text(" Nothing from your profiles is sent.")
         }
-        if case .loaded = session.phase { return base + " Fetched from **\(host)**." }
-        return base + " This will contact **\(host)**; nothing from your profiles is sent."
+        let name = Text(verbatim: host).bold()
+        if case .loaded = session.phase { return base + Text(" Fetched from ") + name + Text(".") }
+        return base + Text(" This will contact ") + name + Text("; nothing from your profiles is sent.")
     }
 
     private var urlRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                TextField("https://example.com/cake.cfg", text: $session.urlText)
-                    .textFieldStyle(.plain).font(.system(size: 12, design: .monospaced)).fieldChrome(invalid: failure != nil)
-                    .disabled(session.phase == .fetching)
-                    .onSubmit { startFetch() }
-                    .accessibilityLabel("cake.cfg URL")
-                Button(session.phase == .fetching ? "Fetching…" : "Fetch") { startFetch() }
-                    .buttonStyle(AppButtonStyle(kind: .secondary)).disabled(!session.canFetch)
-                    .accessibilityLabel("Fetch")
-            }
+        HStack(spacing: 8) {
+            TextField("https://example.com/cake.cfg", text: $session.urlText)
+                .textFieldStyle(.plain).font(.system(size: 12, design: .monospaced)).fieldChrome(invalid: failure != nil)
+                .disabled(session.phase == .fetching)
+                .onSubmit { startFetch() }
+                .accessibilityLabel("cake.cfg URL")
+            Button(session.phase == .fetching ? "Fetching…" : "Fetch") { startFetch() }
+                .buttonStyle(AppButtonStyle(kind: .secondary)).disabled(!session.canFetch)
         }
     }
 
