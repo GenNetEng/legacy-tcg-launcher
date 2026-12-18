@@ -157,25 +157,80 @@ public enum StatusMessages {
     }
 }
 
-/// Launcher settings (just the global bundle path). Not secret; corrupt file falls back to the default.
+/// Outcome of `SettingsStore.addListingURL`.
+public enum ListingAddResult: Equatable, Sendable {
+    case added, duplicate, tooMany
+    /// Valid, but `settings.json` could not be written.
+    case saveFailed
+    case invalid(ProfileFetchError)
+}
+
+/// Launcher settings: the global bundle path and the saved listing URLs. Not secret; corrupt file falls back to defaults.
 public struct SettingsStore: Sendable {
+    public static let maxListings = 20
     public let directory: URL
     public init(directory: URL) { self.directory = directory }
 
-    private struct Stored: Codable { var bundlePath: String? }
+    private struct Stored: Codable {
+        var bundlePath: String?
+        var listingURLs: [String]?
+    }
     private var fileURL: URL { directory.appendingPathComponent("settings.json") }
 
+    private func read() -> Stored {
+        guard let data = try? Data(contentsOf: fileURL), let s = try? JSONDecoder().decode(Stored.self, from: data) else {
+            return Stored(bundlePath: nil, listingURLs: nil)
+        }
+        return s
+    }
+
+    private func write(_ stored: Stored) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let data = try JSONEncoder().encode(stored)
+        try data.write(to: fileURL, options: .atomic)
+    }
+
     public var bundleURL: URL {
-        guard let data = try? Data(contentsOf: fileURL),
-              let s = try? JSONDecoder().decode(Stored.self, from: data),
-              let p = s.bundlePath, !p.isEmpty else { return BundleLocator.defaultURL }
+        guard let p = read().bundlePath, !p.isEmpty else { return BundleLocator.defaultURL }
         return URL(fileURLWithPath: p)
     }
 
     public func setBundleURL(_ url: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let data = try JSONEncoder().encode(Stored(bundlePath: url.path))
-        try data.write(to: fileURL, options: .atomic)
+        var stored = read()
+        stored.bundlePath = url.path
+        try write(stored)
+    }
+
+    /// Saved listing URLs in the order added. A stored value that no longer passes the URL rules is dropped on read.
+    public var listingURLs: [String] {
+        (read().listingURLs ?? []).filter { if case .success = ProfileFetcher.validateURL($0) { return true } else { return false } }
+    }
+
+    /// Validates with the same rules as a fetch (https, loopback http, no userinfo), trims, ignores duplicates, caps at 20.
+    @discardableResult
+    public func addListingURL(_ text: String) -> ListingAddResult {
+        let url: URL
+        switch ProfileFetcher.validateURL(text) {
+        case .success(let u): url = u
+        case .failure(let e): return .invalid(e)
+        }
+        let value = url.absoluteString
+        var stored = read()
+        var urls = stored.listingURLs ?? []
+        guard !urls.contains(value) else { return .duplicate }
+        guard urls.count < Self.maxListings else { return .tooMany }
+        urls.append(value)
+        stored.listingURLs = urls
+        do { try write(stored) } catch { return .saveFailed }
+        return .added
+    }
+
+    public func removeListingURL(_ text: String) {
+        var stored = read()
+        guard var urls = stored.listingURLs, let i = urls.firstIndex(of: text) else { return }
+        urls.remove(at: i)
+        stored.listingURLs = urls
+        try? write(stored)
     }
 }

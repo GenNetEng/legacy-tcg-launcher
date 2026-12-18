@@ -25,6 +25,10 @@ public final class LauncherModel {
     /// Working copy while the Edit tab is unlocked. nil = not editing.
     public private(set) var draft: Profile?
     public var isEditing: Bool { draft != nil }
+    /// Saved listing URLs (Directory view), in the order added.
+    public private(set) var listingURLs: [String] = []
+    /// State of the Directory view: the open listing, its entries and their status.
+    public let listings: ListingBrowser
 
     private let store: ProfileStore
     private let settings: SettingsStore
@@ -54,6 +58,7 @@ public final class LauncherModel {
                 opener: AppOpening = NSWorkspaceOpener(),
                 isGameRunning: @escaping @Sendable (GameBundle) -> Bool = { BundleLocator.isRunning($0) },
                 prober: ServerProbing = ServerProbe(transport: NetworkProbeTransport()),
+                listingTransport: ProbeTransport = NetworkProbeTransport(),
                 pollInterval: Duration = .seconds(30),
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
                 now: @escaping @Sendable () -> Date = { Date() }) {
@@ -66,6 +71,8 @@ public final class LauncherModel {
         self.pollInterval = pollInterval
         self.sleep = sleep
         bundleURL = settings.bundleURL
+        listingURLs = settings.listingURLs
+        listings = ListingBrowser(fetcher: ListingFetcher(transport: listingTransport), prober: prober)
     }
 
     public var selectedProfile: Profile? { profiles.first { $0.id == selectedID } }
@@ -318,6 +325,32 @@ public final class LauncherModel {
             startProbe(made.id)
             return .saved(made.id)
         } catch { report(error); return .failed }
+    }
+
+    // MARK: listings (Directory view)
+
+    /// Saves a listing URL (same rules as URL import) and opens it. The UI shows the trust warning before calling.
+    @discardableResult
+    public func addListing(_ text: String) -> ListingAddResult {
+        let result = settings.addListingURL(text)
+        guard result == .added else { return result }
+        listingURLs = settings.listingURLs
+        if let url = listingURLs.last { listings.select(url) }
+        return result
+    }
+
+    public func removeListing(_ url: String) {
+        settings.removeListingURL(url)
+        listingURLs = settings.listingURLs
+        listings.forget(url)
+    }
+
+    /// Adding a server from a listing is blocked while a profile is being edited, like import.
+    public var canAddFromListing: Bool { !isEditing }
+
+    /// Adds a listing entry as a normal profile (unique name, selected, probed). Same path and rules as import.
+    public func addFromListing(_ entry: ListingServer) -> ImportSaveResult {
+        saveImport(listings.draft(for: entry, existingNames: profiles.map(\.name)))
     }
 
     // MARK: profiles

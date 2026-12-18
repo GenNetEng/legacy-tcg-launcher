@@ -30,6 +30,8 @@ public enum ProfileImport {
         return set
     }()
 
+    public static func isBidiControl(_ scalar: Unicode.Scalar) -> Bool { bidiControls.contains(scalar) }
+
     /// Throws the existing `CakeConfigError`s. `malformedLine.text` is always redacted to "" (the line may hold a secret).
     public static func draft(from text: String, existingNames: [String], suggestedName: String? = nil) throws -> ImportDraft {
         let config: CakeConfig
