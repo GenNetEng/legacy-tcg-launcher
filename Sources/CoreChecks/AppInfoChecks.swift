@@ -4,12 +4,12 @@ import LauncherCore
 /// Plan items 1 and 2 (0.6.0, #82): one display name, About credits with the disclaimer, How It Works text, Help links.
 func runAppInfoChecks() {
     check("appinfo: display name", AppInfo.displayName == "SparkLab's Legacy TCG Launcher", AppInfo.displayName)
-    let all = ([AppInfo.displayName, AppInfo.builtBy, AppInfo.disclaimer, AppInfo.aboutCredits]
+    let all = (HelpLinks.all.map(\.title) + [AppInfo.displayName, AppInfo.builtBy, AppInfo.disclaimer, AppInfo.aboutCredits]
         + AppInfo.howItWorks.flatMap { [$0.title, $0.text] }).joined(separator: "\n")
     check("appinfo: no text names GenNetEng", !all.localizedCaseInsensitiveContains("GenNetEng"))
     check("appinfo: About credits name the builder", AppInfo.aboutCredits.contains("Built by SparkLab"))
     check("appinfo: About credits carry the disclaimer",
-          AppInfo.aboutCredits.contains(AppInfo.disclaimer) && AppInfo.disclaimer.localizedCaseInsensitiveContains("not affiliated with"))
+          AppInfo.aboutCredits.contains("Not affiliated with, endorsed by, or sponsored by The Pokémon Company International"))
     check("appinfo: disclaimer names the rights holders and says to bring your own game",
           ["The Pokémon Company International", "Nintendo", "Creatures Inc.", "GAME FREAK", "your own copy"].allSatisfy(AppInfo.disclaimer.contains))
 

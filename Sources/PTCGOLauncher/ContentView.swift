@@ -55,6 +55,7 @@ struct ContentView: View {
         .onChange(of: model.isEditing) { _, editing in if !editing { tab = .play } }
         .sheet(isPresented: $showImport) { ImportSheet(model: model, onImported: { tab = .play }) }
         .sheet(isPresented: $showHowItWorks) { HowItWorksSheet() }
+        .onChange(of: showHowItWorks) { _, show in if show && showImport { showHowItWorks = false } } // cannot stack on the import sheet
         .confirmationDialog("Delete “\(model.selectedProfile?.name ?? "")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { model.deleteSelected() }
             Button("Cancel", role: .cancel) {}
