@@ -1,6 +1,6 @@
 # Project State: GenNetEng's Legacy TCG Launcher
 
-Snapshot at MVP 0.3.0 close (2026-12-18); last shipped is MVP 0.3.0 once its close PR merges, previous is MVP 0.2.0, then POC 0.1.0. Self-contained for readers without repo access.
+Snapshot after the MVP 0.3.0 release (2026-12-18); last shipped is MVP 0.3.0, previous is MVP 0.2.0, then POC 0.1.0. Self-contained for readers without repo access.
 
 ## Architecture
 - macOS-only native app (Swift 6, SwiftPM, no Xcode; Command Line Tools only). Three targets: `LauncherCore` (library: config parsing, profile storage, bundle validation, cfg writing, launching, server status probing, client version comparison, profile import, edit-session state, status presentation), `PTCGOLauncher` (SwiftUI app), `CoreChecks` (dependency-free test executable; XCTest is unavailable without Xcode).
@@ -16,7 +16,7 @@ Snapshot at MVP 0.3.0 close (2026-12-18); last shipped is MVP 0.3.0 once its clo
 - Be warned, without being blocked, when a server expects a different game client build than the one installed.
 - Create a profile by importing a `cake.cfg` file or pasted text instead of typing seven fields.
 - User supplies their own game install; the launcher never downloads, patches or redistributes the client.
-- Local use only. No distribution, notarization, or concurrent multi-server play.
+- Personal and small-group use. Releases are a GitHub release with a zip of the ad-hoc signed app, never notarized, and the repository is private, so only invited testers can download it. No game files are ever included. No concurrent multi-server play.
 
 ## Design
 - Launcher-style dark window (sparklab palette, system fonts, grid-paper background). Left: server list, each row name plus one status dot with a distinct shape per state (circle online, half-filled starting, circle-with-cross offline, diamond no game port, hollow checking) so it works without color. Why: owner asked for a launcher feel and color-blind support.
@@ -29,12 +29,12 @@ Snapshot at MVP 0.3.0 close (2026-12-18); last shipped is MVP 0.3.0 once its clo
 - Version warning: the probe also reads the server's latest Mac client build from its patch manifest and compares it with the installed game's build number. Both known and different shows an amber card on the Play tab ("Server expects build X, you have Y"); anything unreadable shows nothing. Advisory only, Play stays enabled. Why: the owner wanted a heads-up, not a gate.
 - Status probes: read-only GET with 2 s timeout, 64 KB cap, no cross-host redirects, https only except loopback; three GETs (health, welcome message, patch manifest) plus a TCP connect run in parallel; sends nothing from the profile; responses parsed as data only. Plain http to loopback was verified from a bundle with the real Info.plist, so no App Transport Security exception exists. Why: the launcher must not leak secrets or run fetched content.
 - Status rule: online = health ready and game port open; starting = not ready; partial = health ok but port closed; offline = unreachable. Latency is the health round trip. All saved profiles are probed at launch and every 30 s while the window is active, plus manual Refresh (ignored while a refresh is already running). Edits trigger a probe only while the window is active.
-- Local build is ad-hoc signed, not sandboxed, no entitlements; macOS App Management permission is required and the app links to the Settings pane when denied.
+- Local build is ad-hoc signed, not sandboxed, no entitlements; macOS App Management permission is required and the app links to the Settings pane when denied. The release zip is Apple silicon only; a downloaded copy is quarantined by macOS, so the first launch needs right-click Open or removing the quarantine attribute.
 
 ## Implementation Plan
 - POC (MVP 0.1.0): done (core package, profile store, cfg writer, launcher, SwiftUI app, local packaging).
 - MVP 0.2.0: done (server probe, polling, file/paste import, approved layout, SwiftUI wiring).
-- MVP 0.3.0: done (client version warning plus probe, polling and import follow-ups). Needs the owner's hand check of the built app before tagging.
+- MVP 0.3.0: done, tagged v0.3.0 and released as a GitHub release (client version warning plus probe, polling and import follow-ups). The owner's hand check of the packaged app is still outstanding.
 - Not scheduled: import from a server URL (needs a network spec); slice 2, player count and a real declared server name, which needs a new public route on the test server's upstream software (a third-party change and a hard stop).
 
 ## Change Log
