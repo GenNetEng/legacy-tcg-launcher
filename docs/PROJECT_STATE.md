@@ -37,7 +37,7 @@ Snapshot at the MVP 0.4.0 close (2026-12-18); last shipped is MVP 0.4.0 (patch 0
 - MVP 0.2.0: done (server probe, polling, file/paste import, approved layout, SwiftUI wiring).
 - MVP 0.3.0: done, tagged v0.3.0 and released as a GitHub release (client version warning plus probe, polling and import follow-ups). The owner's hand check of the packaged app is still outstanding.
 - MVP 0.4.0: done, tagged v0.4.0 and released (URL import plus dropping the four app secrets). Patch 0.4.1 adds a clearer URL import error..
-- Next candidate: default hostname from versionURL on import (follow-up issue #46).
+- MVP 0.5.0 (plan approved 2026-12-18, building; `docs/superpowers/plans/2026-12-18-mvp-0.5.0-server-directory.md`): a Directory view where the user adds listing URLs (a small JSON file listing servers), browses a listing's servers with live status and adds one as a normal profile (#49), plus default hostname from versionURL on import (#46). No built-in listing; each listing is fetched live and never cached; adding always goes through the import preview and warning.
 - Not scheduled: slice 2, player count and a real declared server name, which needs a new public route on the test server's upstream software (a third-party change and a hard stop).
 
 ## Change Log
