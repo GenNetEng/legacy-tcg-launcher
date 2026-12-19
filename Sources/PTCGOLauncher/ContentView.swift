@@ -280,20 +280,24 @@ private struct PlayHero: View {
                 }
                 .padding(28)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(GridPaper().overlay(alignment: .topTrailing) { HeroWatermark() }.clipped())
+                .background(GridPaper().overlay { GeometryReader { geo in HeroWatermark(layout: WatermarkLayout(heroSize: geo.size)) } }.clipped())
             }
         }
     }
 }
 
-/// The SparkLab mark, large, steel-only and faint, bleeding off the hero's top-right corner (#91, mockup C).
+/// The SparkLab mark, large, steel-only and faint, scaled to the hero and bleeding off its top-right corner, right and bottom edges (#91, mockup C).
 /// Decorative: behind all content, no hit testing, hidden from VoiceOver.
 private struct HeroWatermark: View {
+    let layout: WatermarkLayout
+
     var body: some View {
-        SparkAppIcon(size: 360)
+        SparkAppIcon(size: layout.size)
             .grayscale(1)
             .opacity(0.07)
-            .offset(x: 70, y: -10)
+            .frame(width: layout.size, height: layout.size)
+            .offset(x: layout.dx, y: layout.dy)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

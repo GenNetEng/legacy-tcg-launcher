@@ -38,3 +38,17 @@ public enum HelpLinks {
 
     public static func url(_ id: String) -> URL? { all.first { $0.id == id }.flatMap { URL(string: $0.url) } }
 }
+
+/// Size and offset of the Play hero's watermark (mockup C): about the hero's height, never wider than 70% of it, never under 360 pt,
+/// anchored top-right and bleeding off the right and bottom edges.
+public struct WatermarkLayout: Equatable, Sendable {
+    public let size: Double
+    public let dx: Double
+    public let dy: Double
+
+    public init(heroSize: CGSize) {
+        size = max(360, min(Double(heroSize.height), Double(heroSize.width) * 0.7))
+        dx = size * 0.2
+        dy = size * 0.12
+    }
+}
