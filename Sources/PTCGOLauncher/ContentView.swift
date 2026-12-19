@@ -280,9 +280,22 @@ private struct PlayHero: View {
                 }
                 .padding(28)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(GridPaper())
+                .background(GridPaper().overlay(alignment: .topTrailing) { HeroWatermark() }.clipped())
             }
         }
+    }
+}
+
+/// The SparkLab mark, large, steel-only and faint, bleeding off the hero's top-right corner (#91, mockup C).
+/// Decorative: behind all content, no hit testing, hidden from VoiceOver.
+private struct HeroWatermark: View {
+    var body: some View {
+        SparkAppIcon(size: 360)
+            .grayscale(1)
+            .opacity(0.07)
+            .offset(x: 70, y: -10)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
