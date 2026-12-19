@@ -28,13 +28,14 @@ Design system for the PTCGO Launcher (native SwiftUI, macOS). Approved layout: `
 | grid | `rgba(255,255,255,.035)` | 28 pt grid-paper lines on bg |
 | mark-copper | `#c98a5a` | SparkLab mark only (icon pins, card borders). Not used for UI controls or text. |
 | mark-steel | `#aebfb8` / `#7d918a` | SparkLab mark only (chip body, card edges). |
+| mark-die | `#101814` | SparkLab mark only (card back fill). |
 
 Spacing: 4 / 8 / 12 / 16 / 24 / 28 pt. Radius: 6 (controls), 8 (cards, Play), 10 (window/sheet). Control height 30, icon button 28, Play 52.
 Type: title 32 semibold (rounded system design stands in for Fredoka), body 13, caption 11, values monospaced 12.
 
 ## Brand mark
 
-Approved 2026-12-18: IC chip with three fanned cards, steel and copper, SparkLab coil on the card backs (`docs/design/mvp-0.6.0-icon-final.png`). Source SVGs in `docs/design/icon/` (full art 48 px and up, simplified chip at 32, cards-only glyph at 16 and 22). `tools/make-icon.swift` renders `Resources/AppIcon.icns`. Sidebar header 22 px (cards-only glyph), empty states 84 pt (full art). No lettering, no game imagery.
+Approved 2026-12-18: IC chip with three fanned cards, steel and copper, SparkLab coil on the card backs (`docs/design/mvp-0.6.0-icon-final.png`). Source SVGs in `docs/design/icon/` (full art 64 px and up, simplified chip at 32, cards-only glyph at 16 and 22). `tools/make-icon.swift` renders `Resources/AppIcon.icns`. Sidebar header 22 px (cards-only glyph), empty states 84 pt (full art). No lettering, no game imagery.
 
 ## Components
 

@@ -10,7 +10,11 @@ let args = CommandLine.arguments
 let svgDir = args.count > 1 ? args[1] : "docs/design/icon"
 let outDir = args.count > 2 ? args[2] : "Resources"
 
+/// Temp work dir, removed on every exit path (exit() skips defers, so fail() cleans up itself).
+nonisolated(unsafe) var workDir: URL?
+
 func fail(_ message: String) -> Never {
+    if let workDir { try? FileManager.default.removeItem(at: workDir) }
     FileHandle.standardError.write(Data("make-icon: \(message)\n".utf8))
     exit(1)
 }
@@ -59,6 +63,7 @@ let entries: [(String, Int)] = [
 
 let fm = FileManager.default
 let work = fm.temporaryDirectory.appendingPathComponent("sparklab-iconset-\(UUID().uuidString)")
+workDir = work
 let iconset = work.appendingPathComponent("AppIcon.iconset")
 do {
     try fm.createDirectory(at: iconset, withIntermediateDirectories: true)
@@ -67,7 +72,6 @@ do {
     }
     try fm.createDirectory(atPath: outDir, withIntermediateDirectories: true)
 } catch { fail("\(error)") }
-defer { try? fm.removeItem(at: work) }
 
 let out = URL(fileURLWithPath: outDir).appendingPathComponent("AppIcon.icns")
 let task = Process()
@@ -76,4 +80,5 @@ task.arguments = ["-c", "icns", iconset.path, "-o", out.path]
 do { try task.run() } catch { fail("cannot run iconutil: \(error)") }
 task.waitUntilExit()
 guard task.terminationStatus == 0 else { fail("iconutil failed (\(task.terminationStatus))") }
+try? fm.removeItem(at: work)
 print("Wrote \(out.path)")
