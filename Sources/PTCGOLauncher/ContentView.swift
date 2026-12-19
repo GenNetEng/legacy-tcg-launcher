@@ -225,11 +225,14 @@ private struct EmptyState: View {
 
 // MARK: play tab
 
+private struct OfferItem: Identifiable {
+    let offer: PatchOffer
+    var id: String { offer.patch.zipSHA256 + String(offer.build) }
+}
+
 private struct PlayHero: View {
     @Bindable var model: LauncherModel
-    @State private var showConsent = false
     @State private var showRestore = false
-    @State private var applying = false
 
     var body: some View {
         if let p = model.selectedProfile {
@@ -255,7 +258,8 @@ private struct PlayHero: View {
                             switch id {
                             case .apply, .review: Task { await model.requestPatchOffer() }
                             case .restore: showRestore = true
-                            case .retry: Task { if model.pendingOffer != nil { await model.confirmPatch() } else { await model.requestPatchOffer() } }
+                            case .retry: Task { await model.retryPatch() }
+                            case .dismiss: model.dismissPatchError()
                             }
                         }
                     } else if let warning = pres.versionWarning {
@@ -295,12 +299,10 @@ private struct PlayHero: View {
                 .background(GridPaper().overlay { GeometryReader { geo in HeroWatermark(layout: WatermarkLayout(heroSize: geo.size)) } }.clipped())
             }
             .task(id: p.id) { await model.checkPatchStaleness() } // bound profiles only; capped, never blocks Play
-            .onChange(of: model.pendingOffer != nil) { _, has in if has && !model.isPatching { showConsent = true } }
-            .sheet(isPresented: $showConsent, onDismiss: { if !applying { model.cancelPatch() }; applying = false }) {
-                if let offer = model.pendingOffer {
-                    ConsentSheetView(sheet: ConsentSheet(offer: offer), cancel: { showConsent = false },
-                                     apply: { applying = true; showConsent = false; Task { await model.confirmPatch() } })
-                }
+            // Keyed on the offer, so a new offer always opens the dialog. Apply consumes the offer, which closes it.
+            .sheet(item: Binding(get: { model.pendingOffer.map(OfferItem.init) }, set: { if $0 == nil { model.cancelPatch() } })) { item in
+                ConsentSheetView(sheet: ConsentSheet(offer: item.offer), cancel: { model.cancelPatch() },
+                                 apply: { Task { await model.confirmPatch() } })
             }
             .sheet(isPresented: $showRestore) {
                 RestoreSheetView(sheet: RestoreSheet(fileCount: model.restoreFileCount), cancel: { showRestore = false },
@@ -428,7 +430,7 @@ private struct BottomBar: View {
             }
             .buttonStyle(PlayButtonStyle())
             .keyboardShortcut(model.isEditing ? nil : KeyboardShortcut.defaultAction)
-            .disabled(model.playBlocker != nil || model.isLaunching)
+            .disabled(model.playBlocker != nil || model.isLaunching || model.isPatching)
             .accessibilityLabel("Play")
         }
         .padding(.horizontal, 24).frame(height: 84).background(Color.surface)

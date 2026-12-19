@@ -133,6 +133,9 @@ public final class LauncherModel {
     /// Last swap failure, shown on the card until the next attempt or `dismissPatchError`.
     public private(set) var patchError: ClientSwapError?
     private var stalenessByProfile: [UUID: PatchStaleness] = [:]
+    /// Profiles already checked this session: the check downloads the patch zip, so it runs once unless forced.
+    private var stalenessChecked: Set<UUID> = []
+    private var patchFailedOnRestore = false
 
     public var patchStaleness: PatchStaleness? { selectedID.flatMap { stalenessByProfile[$0] } }
 
@@ -145,7 +148,7 @@ public final class LauncherModel {
         return ClientPatchCard(comparison: ClientVersion.compare(server: st?.serverClientBuild, installed: installedBuild),
                                patchPublished: st?.patchPublished ?? false, binding: binding,
                                marker: bundle.flatMap { ClientMarker.read($0) }, staleness: patchStaleness,
-                               swapError: patchError, busy: isPatching)
+                               swapError: patchError, busy: isPatching, failedWhileRestoring: patchFailedOnRestore)
     }
 
     /// Files a restore would put back: the selected profile's stored patch, 5 when its record is unknown.
@@ -153,13 +156,18 @@ public final class LauncherModel {
         selectedProfile?.clientBinding.flatMap { clientStore.record(sha256: $0.zipSHA256)?.files.count } ?? 5
     }
 
-    public func dismissPatchError() { patchError = nil }
+    public func dismissPatchError() { patchError = nil; patchFailedOnRestore = false }
+
+    /// Try again after a failure: a failed restore restores again; a failed apply fetches a fresh offer for consent.
+    public func retryPatch() async {
+        if patchFailedOnRestore { await restoreOriginalClient() } else { await requestPatchOffer() }
+    }
     public func cancelPatch() { pendingOffer = nil }
 
     /// Fetches and verifies the server's patch. No side effects: nothing is stored, bound or written.
     public func requestPatchOffer() async {
-        guard let profile = selectedProfile, !isPatching, !isFetchingOffer else { return }
-        patchError = nil
+        guard let profile = selectedProfile, !isPatching, !isFetchingOffer, !isLaunching else { return }
+        patchError = nil; patchFailedOnRestore = false
         isFetchingOffer = true
         defer { isFetchingOffer = false }
         do { pendingOffer = try await patchService.offer(versionURL: profile.config.versionURL) }
@@ -171,9 +179,11 @@ public final class LauncherModel {
 
     /// The owner approved the pending offer: bind it to the profile and install it. Failure leaves nothing bound.
     public func confirmPatch() async {
-        guard let offer = pendingOffer, let profile = selectedProfile, let bundle, !isPatching else { return }
-        patchError = nil
+        guard let offer = pendingOffer, let profile = selectedProfile, let bundle, !isPatching, !isLaunching else { return }
+        patchError = nil; patchFailedOnRestore = false
         if isGameRunning(bundle) { patchError = .gameRunning; status = StatusMessages.gameRunning; return }
+        pendingOffer = nil // the consent was given for this attempt only; Try again asks again
+        let previous = profile.clientBinding
         isPatching = true
         defer { isPatching = false; readInstalledBuild() }
         do {
@@ -187,36 +197,36 @@ public final class LauncherModel {
         let swapper = ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { running(bundle) })
         do {
             try await Task.detached { try swapper.install(sha256: sha) }.value
-            pendingOffer = nil
-            stalenessByProfile[profile.id] = nil
+            stalenessByProfile[profile.id] = nil; stalenessChecked.remove(profile.id)
             status = Status(text: "Client patch installed (build \(offer.build)).", kind: .info)
         } catch {
-            unbind(profile.id)
+            setBinding(previous, for: profile.id) // a failed Review keeps the patch that was already working
             patchError = error as? ClientSwapError ?? .io
         }
     }
 
     /// Puts the stock game files back and clears the selected profile's binding.
     public func restoreOriginalClient() async {
-        guard let profile = selectedProfile, let bundle, !isPatching else { return }
-        patchError = nil
-        if isGameRunning(bundle) { patchError = .gameRunning; status = StatusMessages.gameRunning; return }
+        guard let profile = selectedProfile, let bundle, !isPatching, !isLaunching else { return }
+        patchError = nil; patchFailedOnRestore = false
+        if isGameRunning(bundle) { patchError = .gameRunning; patchFailedOnRestore = true; status = StatusMessages.gameRunning; return }
         isPatching = true
         defer { isPatching = false; readInstalledBuild() }
         let running = isGameRunning
         let swapper = ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { running(bundle) })
         do {
             if ClientMarker.read(bundle) != nil { try await Task.detached { try swapper.restoreOriginal() }.value }
-            unbind(profile.id)
-            stalenessByProfile[profile.id] = nil
+            setBinding(nil, for: profile.id)
+            stalenessByProfile[profile.id] = nil; stalenessChecked.remove(profile.id)
             pendingOffer = nil
             status = Status(text: "Original game files restored.", kind: .info)
-        } catch { patchError = error as? ClientSwapError ?? .io }
+        } catch { patchError = error as? ClientSwapError ?? .io; patchFailedOnRestore = true }
     }
 
     /// Bound profiles only: one fetch, capped at 5 s, never throws and never blocks Play. No result leaves it unknown.
-    public func checkPatchStaleness() async {
-        guard let profile = selectedProfile, let binding = profile.clientBinding else { return }
+    public func checkPatchStaleness(force: Bool = false) async {
+        guard let profile = selectedProfile, let binding = profile.clientBinding, force || !stalenessChecked.contains(profile.id) else { return }
+        stalenessChecked.insert(profile.id)
         let service = patchService, url = profile.config.versionURL, sleeper = sleep
         let offer: PatchOffer? = await withTaskGroup(of: PatchOffer?.self) { group in
             group.addTask { try? await service.offer(versionURL: url) }
@@ -225,15 +235,16 @@ public final class LauncherModel {
             group.cancelAll()
             return first
         }
-        guard let offer else { return }
+        // A confirm or restore may have finished while the fetch ran: only write for the binding the check started with.
+        guard let offer, profiles.first(where: { $0.id == profile.id })?.clientBinding?.zipSHA256 == binding.zipSHA256 else { return }
         stalenessByProfile[profile.id] = PatchStaleness.evaluate(binding: binding, serverBuild: offer.build, zipSHA256: offer.patch.zipSHA256)
     }
 
-    private func unbind(_ id: UUID) {
+    private func setBinding(_ binding: ClientBinding?, for id: UUID) {
         guard var p = try? store.get(id) else { return }
-        p.clientBinding = nil
+        p.clientBinding = binding
         try? store.update(p)
-        if let i = profiles.firstIndex(where: { $0.id == id }) { profiles[i].clientBinding = nil }
+        if let i = profiles.firstIndex(where: { $0.id == id }) { profiles[i].clientBinding = binding }
     }
 
     private static func reason(_ error: Error) -> String {
@@ -524,6 +535,7 @@ public final class LauncherModel {
     public func select(_ id: UUID?) {
         guard !isEditing else { return }
         selectedID = id
+        pendingOffer = nil; patchError = nil; patchFailedOnRestore = false // an offer or failure belongs to the profile it was made for
         revalidate()
     }
 
@@ -587,6 +599,7 @@ public final class LauncherModel {
     // MARK: play
 
     public func play() async {
+        guard !isPatching else { return } // never swap the client under a patch install or restore
         if let blocker = playBlocker {
             switch blocker {
             case .gameRunning: status = StatusMessages.gameRunning

@@ -7,9 +7,9 @@ private let marker = ClientMarker(build: 5840, zipSHA256: sha1)
 
 private func card(_ cmp: ClientVersion.Comparison = .mismatch(server: 5840, installed: 5815), published: Bool = true,
                   binding: ClientBinding? = nil, marker: ClientMarker? = nil, staleness: PatchStaleness? = nil,
-                  error: ClientSwapError? = nil, busy: Bool = false) -> ClientPatchCard {
+                  error: ClientSwapError? = nil, busy: Bool = false, restoring: Bool = false) -> ClientPatchCard {
     ClientPatchCard(comparison: cmp, patchPublished: published, binding: binding, marker: marker,
-                    staleness: staleness, swapError: error, busy: busy)
+                    staleness: staleness, swapError: error, busy: busy, failedWhileRestoring: restoring)
 }
 
 func runClientPatchCardChecks() {
@@ -20,7 +20,7 @@ func runClientPatchCardChecks() {
     check("card A: summary names both builds", a.body == "Server expects build 5840, you have 5815.")
     check("card A: primary is Apply server patch…", a.primary == ClientPatchCard.Button(title: "Apply server patch…", id: .apply) && a.secondary == nil)
     check("card A: warning tint", a.tint == .warning)
-    check("card A: client patching wording in note", a.note.contains("client patch"))
+    check("card A: note is the mockup copy", a.note == "This server publishes a client patch. Play still works, but the game may not run without it.")
 
     // no patch link, or server is not ahead: the existing card stays
     check("card: no patch published -> none", card(published: false).state == .none)
@@ -68,6 +68,11 @@ func runClientPatchCardChecks() {
         check("card E: \(err) retry button \(retry ? "present" : "absent")", (e.primary?.id == .retry) == retry)
         check("card E: \(err) failure tint, title", e.tint == .failure && e.title == "Client patch could not be applied")
     }
+    // every failure can be dismissed; a failed restore has its own title
+    for (err, _, _) in errors { check("card E: \(err) has a Dismiss button", card(error: err).secondary == ClientPatchCard.Button(title: "Dismiss", id: .dismiss)) }
+    let rf = card(error: .gameRunning, restoring: true)
+    check("card E: failed restore title", rf.title == "Original files could not be restored" && rf.state == .failed(.gameRunning))
+    check("card E: failed restore keeps a retry button", rf.primary?.id == .retry)
     check("card E: beats offer and installed", card(binding: binding, marker: marker, error: .io).state == .failed(.io))
 
     // busy

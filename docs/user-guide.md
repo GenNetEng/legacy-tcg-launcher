@@ -70,7 +70,7 @@ Some servers run a newer game client than the one you have installed, and the st
 
 - **What it is.** The patch is a set of game files published by the server's operator, not by the game's publisher. They are installed over the game's own files and run with your account's permissions. Only apply a patch from a server you trust.
 - **Consent.** **Apply server patch…** opens a dialog with the server, the download address, the build, the SHA-256 and the list of files it replaces. Cancel is the default button; nothing is downloaded into the game, stored or changed until you choose **Apply patch**.
-- **After it is installed.** The card turns green ("Client patch installed"). Play uses the patched client for that server and switches the stock files back automatically for other servers.
+- **After it is installed.** The card turns teal ("Client patch installed"). Play uses the patched client for that server and switches the stock files back automatically for other servers.
 - **If the server changes its patch.** The card turns yellow and offers **Review new patch…**. Your installed patch keeps working and Play is never blocked.
 - **Undo.** **Restore original** puts the files the launcher saved before patching back, byte for byte, and the server's profile stops using a patch. If the originals were not saved (the game was already patched when the launcher first saw it), reinstall the game to get stock files.
 - **Your data.** Decks and account data live outside the game and are shared by the patched and original game; nothing is copied or separated.

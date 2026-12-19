@@ -14,7 +14,7 @@ public struct ClientPatchCard: Equatable, Sendable {
     public enum Tint: Equatable, Sendable { case warning, ok, failure, neutral }
     /// A shape or mark per state so the status never rides on colour alone.
     public enum Symbol: Equatable, Sendable { case none, warning, ok, failure, working }
-    public enum ButtonID: Equatable, Sendable { case apply, restore, review, retry }
+    public enum ButtonID: Equatable, Sendable { case apply, restore, review, retry, dismiss }
     public struct Button: Equatable, Sendable {
         public let title: String
         public let id: ButtonID
@@ -40,8 +40,9 @@ public struct ClientPatchCard: Equatable, Sendable {
     /// - marker: the patch currently installed in the bundle, if any.
     /// - staleness: how the server's current patch compares with the binding (bound profiles only).
     /// - swapError: the last swap failure, until the owner retries or dismisses it.
+    /// - failedWhileRestoring: that failure came from Restore original, not from applying a patch.
     public init(comparison: ClientVersion.Comparison, patchPublished: Bool, binding: ClientBinding?, marker: ClientMarker?,
-                staleness: PatchStaleness?, swapError: ClientSwapError?, busy: Bool) {
+                staleness: PatchStaleness?, swapError: ClientSwapError?, busy: Bool, failedWhileRestoring: Bool = false) {
         func make(_ state: State, _ title: String, _ body: String, _ note: String = "", primary: Button? = nil, secondary: Button? = nil,
                   tint: Tint, symbol: Symbol, label: String, disabled: Bool = false) -> ClientPatchCard {
             ClientPatchCard(state: state, title: title, body: body, note: note, primary: primary, secondary: secondary,
@@ -54,8 +55,9 @@ public struct ClientPatchCard: Equatable, Sendable {
             self = make(.busy, "Applying…", "", tint: .neutral, symbol: .working, label: "Working", disabled: true)
         } else if let swapError {
             let (body, retry) = Self.failureCopy(swapError)
-            self = make(.failed(swapError), "Client patch could not be applied", body,
+            self = make(.failed(swapError), failedWhileRestoring ? "Original files could not be restored" : "Client patch could not be applied", body,
                         primary: retry ? Button(title: "Try again", id: .retry) : nil,
+                        secondary: Button(title: "Dismiss", id: .dismiss),
                         tint: .failure, symbol: .failure, label: "Failure")
         } else if let binding {
             switch staleness {

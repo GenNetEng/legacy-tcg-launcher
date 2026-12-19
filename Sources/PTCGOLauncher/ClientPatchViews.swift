@@ -64,6 +64,7 @@ struct ClientPatchCardView: View {
 
 /// Shared sheet chrome: surface, 10 pt radius, Cancel is the default button (Return), Escape cancels.
 private struct SheetButtons: View {
+    let defaultAction: SheetDefault
     let cancelTitle: String
     let confirmTitle: String
     let cancel: () -> Void
@@ -72,14 +73,17 @@ private struct SheetButtons: View {
     var body: some View {
         HStack(spacing: 8) {
             Spacer()
+            let cancelIsDefault = defaultAction == .cancel
             Button(cancelTitle, action: cancel)
                 .buttonStyle(AppButtonStyle(kind: .secondary))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primaryTeal, lineWidth: 1.5)) // marks the default button
-                .keyboardShortcut(.defaultAction)
-                .accessibilityLabel("\(cancelTitle), default")
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primaryTeal, lineWidth: cancelIsDefault ? 1.5 : 0)) // marks the default button
+                .keyboardShortcut(cancelIsDefault ? .defaultAction : nil)
+                .accessibilityLabel(cancelIsDefault ? "\(cancelTitle), default" : cancelTitle)
             Button(confirmTitle, action: confirm)
                 .buttonStyle(AppButtonStyle(kind: .secondary))
-                .accessibilityLabel(confirmTitle)
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primaryTeal, lineWidth: cancelIsDefault ? 0 : 1.5))
+                .keyboardShortcut(cancelIsDefault ? nil : .defaultAction)
+                .accessibilityLabel(cancelIsDefault ? confirmTitle : "\(confirmTitle), default")
         }
     }
 }
@@ -107,7 +111,7 @@ struct ConsentSheetView: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.bg))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.hairlineStrong))
             Text(sheet.footer).font(.system(size: 12)).foregroundStyle(Color.textMuted).fixedSize(horizontal: false, vertical: true)
-            SheetButtons(cancelTitle: sheet.cancelTitle, confirmTitle: sheet.confirmTitle, cancel: cancel, confirm: apply)
+            SheetButtons(defaultAction: sheet.defaultAction, cancelTitle: sheet.cancelTitle, confirmTitle: sheet.confirmTitle, cancel: cancel, confirm: apply)
         }
         .onExitCommand(perform: cancel)
         .font(.system(size: 13)).padding(20).frame(width: 580).background(Color.surface).preferredColorScheme(.dark)
@@ -124,7 +128,7 @@ struct RestoreSheetView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(sheet.title).font(.system(size: 17, weight: .semibold, design: .rounded)).foregroundStyle(Color.textStrong)
             Text(sheet.body).foregroundStyle(Color.textStrong).fixedSize(horizontal: false, vertical: true)
-            SheetButtons(cancelTitle: sheet.cancelTitle, confirmTitle: sheet.confirmTitle, cancel: cancel, confirm: restore)
+            SheetButtons(defaultAction: sheet.defaultAction, cancelTitle: sheet.cancelTitle, confirmTitle: sheet.confirmTitle, cancel: cancel, confirm: restore)
         }
         .onExitCommand(perform: cancel)
         .font(.system(size: 13)).padding(20).frame(width: 440).background(Color.surface).preferredColorScheme(.dark)
