@@ -148,6 +148,11 @@ public final class LauncherModel {
                                swapError: patchError, busy: isPatching)
     }
 
+    /// Files a restore would put back: the selected profile's stored patch, 5 when its record is unknown.
+    public var restoreFileCount: Int {
+        selectedProfile?.clientBinding.flatMap { clientStore.record(sha256: $0.zipSHA256)?.files.count } ?? 5
+    }
+
     public func dismissPatchError() { patchError = nil }
     public func cancelPatch() { pendingOffer = nil }
 

@@ -92,6 +92,8 @@ func runClientPatchModelChecks() async {
         check("model: confirm clears the offer, no error, not busy", s.1 == nil && s.2 == nil && !s.3)
         check("model: installed build reads the marker", s.4 == 5840)
         check("model: card is installed", s.5 == .installed(build: 5840), "\(s.5)")
+        let fileCount = await MainActor.run { r.model.restoreFileCount }
+        check("model: restore sheet counts the installed patch's files", fileCount == 2, "\(fileCount)")
         check("model: store holds exactly one variant", ClientVariantStore(directory: r.dir.appendingPathComponent("clients")).allRecords().count == 1)
         // restore
         await r.model.restoreOriginalClient()

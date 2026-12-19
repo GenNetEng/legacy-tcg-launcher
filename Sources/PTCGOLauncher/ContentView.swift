@@ -227,6 +227,9 @@ private struct EmptyState: View {
 
 private struct PlayHero: View {
     @Bindable var model: LauncherModel
+    @State private var showConsent = false
+    @State private var showRestore = false
+    @State private var applying = false
 
     var body: some View {
         if let p = model.selectedProfile {
@@ -246,7 +249,16 @@ private struct PlayHero: View {
                     .background(Capsule().fill(Color.bg.opacity(0.7)))
                     .overlay(Capsule().strokeBorder(Color.hairlineStrong))
                     .accessibilityElement(children: .ignore).accessibilityLabel(pres.accessibilityLabel)
-                    if let warning = pres.versionWarning {
+                    let patch = model.patchCard
+                    if patch.state != .none {
+                        ClientPatchCardView(card: patch) { id in
+                            switch id {
+                            case .apply, .review: Task { await model.requestPatchOffer() }
+                            case .restore: showRestore = true
+                            case .retry: Task { if model.pendingOffer != nil { await model.confirmPatch() } else { await model.requestPatchOffer() } }
+                            }
+                        }
+                    } else if let warning = pres.versionWarning {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.warnYellow).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
@@ -281,6 +293,18 @@ private struct PlayHero: View {
                 .padding(28)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(GridPaper().overlay { GeometryReader { geo in HeroWatermark(layout: WatermarkLayout(heroSize: geo.size)) } }.clipped())
+            }
+            .task(id: p.id) { await model.checkPatchStaleness() } // bound profiles only; capped, never blocks Play
+            .onChange(of: model.pendingOffer != nil) { _, has in if has && !model.isPatching { showConsent = true } }
+            .sheet(isPresented: $showConsent, onDismiss: { if !applying { model.cancelPatch() }; applying = false }) {
+                if let offer = model.pendingOffer {
+                    ConsentSheetView(sheet: ConsentSheet(offer: offer), cancel: { showConsent = false },
+                                     apply: { applying = true; showConsent = false; Task { await model.confirmPatch() } })
+                }
+            }
+            .sheet(isPresented: $showRestore) {
+                RestoreSheetView(sheet: RestoreSheet(fileCount: model.restoreFileCount), cancel: { showRestore = false },
+                                 restore: { showRestore = false; Task { await model.restoreOriginalClient() } })
             }
         }
     }
