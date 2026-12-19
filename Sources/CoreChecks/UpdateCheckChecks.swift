@@ -53,9 +53,11 @@ func runSemVerChecks() {
     check("semver: pre-release < release", v("0.8.0-rc.1")! < v("0.8.0")!)
     check("semver: rc.2 < rc.10 (numeric identifiers)", v("0.8.0-rc.2")! < v("0.8.0-rc.10")!)
     check("semver: 0.10.0 > 0.9.0 (numeric, not text)", v("0.10.0")! > v("0.9.0")!)
+    check("semver: -5 is text, not a number (sorts after numeric)", v("1.0.0-5")! < v("1.0.0-alpha")!)
+    check("semver: more identifiers sort higher", v("1.0.0-rc")! < v("1.0.0-rc.1")!)
     check("semver: equal versions equal", !(v("1.2.3")! < v("1.2.3")!) && !(v("1.2.3")! > v("1.2.3")!))
     check("semver: description drops the v", v("v1.2.3-rc.1")!.description == "1.2.3-rc.1")
-    for bad in ["", "dev", "1.2", "1.2.3.4", "a.b.c", "1.2.x", "v", "1.2.3-", "1.2.3+build", "99999999999999999999.0.0", "1.2.3 ", "1..3", "-1.2.3",
+    for bad in ["01.2.3", "1.02.3", "1.2.03", "1.2.3-01", "1.2.3-1234567890", "", "dev", "1.2", "1.2.3.4", "a.b.c", "1.2.x", "v", "1.2.3-", "1.2.3+build", "99999999999999999999.0.0", "1.2.3 ", "1..3", "-1.2.3",
                 String(repeating: "1", count: 100) + ".0.0", "1.2.3-" + String(repeating: "a", count: 100)] {
         check("semver: rejects '\(bad.prefix(20))'", v(bad) == nil)
     }
@@ -78,7 +80,15 @@ func runReleaseFeedChecks() {
     check("feed: garbage -> none", newest(Data("not json".utf8)) == nil)
     check("feed: missing fields -> skipped", newest(Data(#"[{"tag_name":"v1.0.0"},{"html_url":"x"}]"#.utf8)) == nil)
     check("feed: wrong types -> skipped", newest(Data(#"[{"tag_name":5,"draft":"no","html_url":null}]"#.utf8)) == nil)
-    check("feed: repo prefix matches the Help links repo", HelpLinks.all.filter { $0.url.hasPrefix("https://github.com/") }.allSatisfy { ReleaseFeed.releasesURLPrefix.hasPrefix($0.url.components(separatedBy: "/blob/").first!.components(separatedBy: "/issues").first!.components(separatedBy: "#").first!) })
+    check("feed: release prefix and feed URL derive from the Help links repo",
+          ReleaseFeed.releasesURLPrefix == HelpLinks.repo + "/releases/"
+          && UpdateChecker.feedURL.absoluteString == HelpLinks.repo.replacingOccurrences(of: "https://github.com/", with: "https://api.github.com/repos/") + "/releases"
+          && HelpLinks.repo.hasPrefix("https://github.com/GenNetEng/"))
+    for (name, u) in [("dot segments", "/../../../attacker/repo/releases"), ("percent-encoded dots", "/%2e%2e/%2e%2e/x"), ("backslash", "\\..\\x"),
+                      ("other tag", "tag/v0.1.0"), ("trailing path", "tag/v9.0.0/../../../x"), ("query", "tag/v9.0.0?next=evil"), ("fragment", "tag/v9.0.0#x")] {
+        check("feed: rejects url with \(name)", newest(feed(rel("v9.0.0", url: repoReleases + (u.hasPrefix("tag") ? "/" + u : u)))) == nil)
+    }
+    check("feed: url must be tag url for its own tag", newest(feed(rel("v9.0.0", url: repoReleases))) == nil)
 }
 
 // MARK: item 3 checker
@@ -225,6 +235,12 @@ func runUpdateModelChecks() async {
         await MainActor.run { m.dismissUpdate() }
         let a = await snap(m)
         check("model: dismiss hides the banner but keeps the update known", a.banner == nil && a.available == "0.8.0")
+        t.set(.ok(status: 200, body: feed(rel("v0.7.5"))))
+        let mLow = await makeModel(t, installed: "0.7.1", dir: dir)
+        await MainActor.run { mLow.load(); mLow.setActive(true) }
+        await mLow.waitForUpdateCheck()
+        check("model: a lower release than the dismissed one stays hidden", await snap(mLow).banner == nil)
+        t.set(newer)
         let m2 = await makeModel(t, dir: dir)
         await MainActor.run { m2.load(); m2.setActive(true) }
         await m2.waitForUpdateCheck()
@@ -296,10 +312,13 @@ func runUpdateModelChecks() async {
         await MainActor.run { m.load(); m.setActive(true) }
         for _ in 0..<100 where t.count == 0 { try? await Task.sleep(for: .milliseconds(10)) }
         check("model: auto check in flight", await snap(m).checking && t.count == 1)
-        await m.checkForUpdates()
+        let manual = Task { await m.checkForUpdates() }
+        try? await Task.sleep(for: .milliseconds(50))
         check("model: manual check while one is in flight starts nothing", t.count == 1)
         t.release()
+        await manual.value
         await m.waitForUpdateCheck()
+        check("model: that manual check still reports the shared result", await snap(m).manual == .available(version: "0.8.0", url: newerURL) && t.count == 1)
         check("model: in-flight flag clears", await !snap(m).checking)
     }
 }
@@ -308,7 +327,7 @@ func runUpdateCheckChecks() async {
     runSemVerChecks()
     runReleaseFeedChecks()
     await runUpdateCheckerChecks()
-    try? runUpdateSettingsChecks()
+    do { try runUpdateSettingsChecks() } catch { check("update settings: checks ran", false, "\(error)") }
     runAppVersionCurrentChecks()
     await runUpdateModelChecks()
 }

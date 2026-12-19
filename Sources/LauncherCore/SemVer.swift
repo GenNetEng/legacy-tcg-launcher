@@ -32,6 +32,7 @@ public struct SemVer: Equatable, Comparable, CustomStringConvertible, Sendable {
             for id in tail.split(separator: ".", omittingEmptySubsequences: false) {
                 guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return nil }
                 if id.allSatisfy(\.isNumber), id.count > 1, id.first == "0" { return nil }
+                if id.allSatisfy(\.isNumber), id.count > maxNumberDigits { return nil }
                 pre.append(String(id))
             }
         }
@@ -40,6 +41,7 @@ public struct SemVer: Equatable, Comparable, CustomStringConvertible, Sendable {
 
     private static func number(_ s: Substring) -> Int? {
         guard !s.isEmpty, s.count <= maxNumberDigits, s.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        if s.count > 1, s.first == "0" { return nil } // no leading zeros, as in semver.org
         return Int(s)
     }
 
@@ -51,7 +53,8 @@ public struct SemVer: Equatable, Comparable, CustomStringConvertible, Sendable {
         if (a.major, a.minor, a.patch) != (b.major, b.minor, b.patch) { return (a.major, a.minor, a.patch) < (b.major, b.minor, b.patch) }
         if a.pre.isEmpty || b.pre.isEmpty { return !a.pre.isEmpty && b.pre.isEmpty } // a pre-release is below its release
         for (x, y) in zip(a.pre, b.pre) where x != y {
-            switch (Int(x), Int(y)) {
+            let xNum = x.allSatisfy(\.isNumber), yNum = y.allSatisfy(\.isNumber)
+            switch (xNum ? Int(x) : nil, yNum ? Int(y) : nil) {
             case let (i?, j?): return i < j
             case (_?, nil): return true   // numeric identifiers sort below text
             case (nil, _?): return false

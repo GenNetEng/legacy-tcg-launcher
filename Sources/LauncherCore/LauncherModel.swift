@@ -33,11 +33,13 @@ public final class LauncherModel {
     public private(set) var availableUpdate: AvailableUpdate?
     /// Result of the last manual check, for the alert. Automatic checks never set it.
     public private(set) var manualUpdateResult: UpdateResult?
-    public private(set) var isCheckingForUpdates = false
+    public var isCheckingForUpdates: Bool { inFlightUpdate != nil }
     public private(set) var checkForUpdatesEnabled = true
     /// The update to show in the banner: a known newer release the user has not dismissed.
     public var bannerUpdate: AvailableUpdate? {
-        guard let u = availableUpdate, u.version != dismissedUpdate else { return nil }
+        guard let u = availableUpdate else { return nil }
+        // Hidden when this release (or a newer one) was dismissed.
+        if let d = dismissedUpdate.flatMap(SemVer.parse), let v = SemVer.parse(u.version), v <= d { return nil }
         return u
     }
 
@@ -53,6 +55,7 @@ public final class LauncherModel {
     private var dismissedUpdate: String?
     /// The one automatic update check, started the first time the window is active. No timer.
     private var launchUpdateTask: Task<Void, Never>?
+    private var inFlightUpdate: Task<UpdateResult, Never>?
     /// The one automatic probe of every profile, done the first time the window is active. No timer.
     private var launchProbeTask: Task<Void, Never>?
     private var probeTasks: [UUID: Task<Void, Never>] = [:]
@@ -401,11 +404,19 @@ public final class LauncherModel {
     /// Waits for the automatic check (for tests).
     public func waitForUpdateCheck() async { await launchUpdateTask?.value }
 
+    /// One request at a time. A caller that arrives while one is running waits for it and uses its result, so a manual check always reports.
     private func runUpdateCheck(manual: Bool) async {
-        guard !isCheckingForUpdates else { return }
-        isCheckingForUpdates = true
-        defer { isCheckingForUpdates = false }
-        let result = await updateChecker.check(installed: installedVersion)
+        let task: Task<UpdateResult, Never>
+        let owner: Bool
+        if let running = inFlightUpdate { task = running; owner = false }
+        else {
+            let checker = updateChecker, installed = installedVersion
+            task = Task { await checker.check(installed: installed) }
+            inFlightUpdate = task; owner = true
+        }
+        let result = await task.value
+        if owner { inFlightUpdate = nil }
+        if !owner && !manual { return }
         if manual { manualUpdateResult = result }
         switch result {
         case .available(let version, let url):

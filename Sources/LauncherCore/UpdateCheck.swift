@@ -27,16 +27,18 @@ public enum ReleaseFeed {
                   let item = try? JSONDecoder().decode(Item.self, from: raw),
                   item.draft != true,
                   let version = SemVer.parse(item.tag_name),
-                  let url = allowedURL(item.html_url) else { continue }
+                  let url = allowedURL(item.html_url, tag: item.tag_name) else { continue }
             if best == nil || version > best!.version { best = Release(version: version, url: url) }
         }
         return best
     }
 
-    static func allowedURL(_ text: String) -> URL? {
-        guard text.hasPrefix(releasesURLPrefix), text.utf8.count <= 300,
+    /// Only `<repo>/releases/tag/<tag>` for the release's own tag: no dot segments, escapes, backslashes, userinfo, port, query or fragment.
+    static func allowedURL(_ text: String, tag: String) -> URL? {
+        guard text.hasPrefix(releasesURLPrefix), text.utf8.count <= 300, !text.contains("%"), !text.contains("\\"),
               let url = URL(string: text), url.scheme == "https", url.host == "github.com",
-              url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil else { return nil }
+              url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil,
+              text == releasesURLPrefix + "tag/" + tag else { return nil }
         return url
     }
 }
@@ -70,7 +72,8 @@ public enum UpdateResult: Equatable, Sendable {
 
 /// Asks GitHub for the release list once and compares the newest release with the installed version. Never throws.
 public struct UpdateChecker: Sendable {
-    public static let feedURL = URL(string: "https://api.github.com/repos/GenNetEng/legacy-tcg-launcher/releases")!
+    /// `https://api.github.com/repos/<owner>/<repo>/releases`, derived from the repository link the Help menu uses.
+    public static let feedURL = URL(string: HelpLinks.repo.replacingOccurrences(of: "https://github.com/", with: "https://api.github.com/repos/") + "/releases")!
     public static let timeout: TimeInterval = 5
     public static let maxBytes = 256 * 1024
     static let headers = ["Accept": "application/vnd.github+json", "User-Agent": "SparkLabLauncher"]
