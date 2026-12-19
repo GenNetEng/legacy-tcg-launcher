@@ -23,6 +23,14 @@ public enum ClientVersion {
         return Int(d)
     }
 
+    /// True when the manifest's `MacClientDownloadLink` is a non-empty https URL. Data only; the link itself is
+    /// validated again, against the profile's host, when a patch is actually fetched.
+    public static func patchLinkPublished(inManifest body: Data) -> Bool {
+        guard let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+              let link = obj["MacClientDownloadLink"] as? String, let url = URL(string: link) else { return false }
+        return url.scheme?.lowercased() == "https" && url.host?.isEmpty == false
+    }
+
     /// Build = last dot-separated segment of the bundle version ("2.95.0.5815" gives 5815).
     public static func installedBuild(bundleVersion: String?) -> Int? {
         guard let v = bundleVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return nil }

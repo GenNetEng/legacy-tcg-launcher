@@ -513,6 +513,7 @@ runWatermarkLayoutChecks()
 runDocsChecks()
 await runClientVariantChecks()
 runClientPatchCardChecks()
+await runClientPatchModelChecks()
 await runRealBundleChecks()
 
 print("\n\(passes) passed, \(failures) failed")
