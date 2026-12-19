@@ -29,7 +29,7 @@ struct ContentView: View {
                 VStack(spacing: 0) {
                     TabBar(model: model, tab: $tab, leaveEdit: leaveEdit)
                     if model.selectedProfile == nil {
-                        EmptyState()
+                        EmptyState(add: { leaveEdit { model.addProfile(); tab = .edit } })
                     } else if tab == .edit && model.isEditing {
                         EditForm(model: model)
                     } else {
@@ -108,6 +108,7 @@ private struct Sidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            SidebarBrand()
             ModeSwitch(mode: mode, select: switchMode)
             Text("SERVERS").font(.system(size: 11)).tracking(0.9).foregroundStyle(Color.textMuted)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
@@ -208,8 +209,17 @@ private struct TabBar: View {
 }
 
 private struct EmptyState: View {
+    let add: () -> Void
     var body: some View {
-        ZStack { GridPaper(); Text("No profiles. Click + to add one.").foregroundStyle(Color.textMuted) }
+        ZStack {
+            GridPaper()
+            VStack(spacing: 6) {
+                SparkAppIcon(size: 84).padding(.bottom, 8)
+                Text("No profiles yet").font(.system(size: 15)).foregroundStyle(Color.textStrong)
+                Text("Add a server, or browse the Directory.").foregroundStyle(Color.textMuted)
+                Button("Add server", action: add).buttonStyle(AppButtonStyle(kind: .primary)).padding(.top, 10)
+            }
+        }
     }
 }
 
