@@ -18,7 +18,7 @@ This launcher builds on community work. If you want to run a server, use Windows
 
 - [Spirit-PTCGO](https://github.com/Bratah123/Spirit-PTCGO): the open-source server emulator for the 2.95.0.5815 client.
 - [libre-tcg-online-launcher](https://github.com/LibreSoldier/libre-tcg-online-launcher): the launcher for Windows and Linux.
-- [ptcgotop.com](https://ptcgotop.com): a community-ranked list of PTCGO private servers, with votes, reviews and filters. It links out to each server rather than listing addresses.
+- [ptcgotop.com](https://ptcgotop.com): a community-ranked list of PTCGO private servers, with votes, reviews and filters. It links out to each server rather than listing addresses. This launcher has been tested with two servers listed there, PTCGO Revival and GLC PTCGO.
 
 ## Install from a release
 

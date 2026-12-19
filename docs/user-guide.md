@@ -104,4 +104,4 @@ The first Play saves your original `cake.cfg` as `cake.cfg.orig` in the same fol
 
 - [Spirit-PTCGO](https://github.com/Bratah123/Spirit-PTCGO): open-source server emulator for the 2.95.0.5815 client, if you want to host your own server.
 - [libre-tcg-online-launcher](https://github.com/LibreSoldier/libre-tcg-online-launcher): launcher for Windows and Linux.
-- [ptcgotop.com](https://ptcgotop.com): a community-ranked list of PTCGO private servers, with votes, reviews and filters. It links out to each server rather than listing addresses.
+- [ptcgotop.com](https://ptcgotop.com): a community-ranked list of PTCGO private servers, with votes, reviews and filters. It links out to each server rather than listing addresses. This launcher has been tested with two servers listed there, PTCGO Revival and GLC PTCGO.
