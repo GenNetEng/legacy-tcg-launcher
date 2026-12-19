@@ -49,3 +49,17 @@ func runAppInfoChecks() {
     check("readme: has a Disclaimer heading (the Help link target)", readme.contains("\n## Disclaimer\n"))
     check("readme: carries the game credit", readme.contains(AppInfo.gameCredit))
 }
+
+/// Mockup C: the watermark scales with the hero, so it keeps the approved proportions at any window size.
+func runWatermarkLayoutChecks() {
+    let big = WatermarkLayout(heroSize: CGSize(width: 1100, height: 800))
+    check("watermark: big hero, mark is about the hero height, capped at 70% of its width", big.size == 770, "\(big.size)")
+    check("watermark: bleeds 20% off the right and 12% off the top-anchored bottom", big.dx == big.size * 0.2 && big.dy == big.size * 0.12)
+    let tall = WatermarkLayout(heroSize: CGSize(width: 900, height: 1400))
+    check("watermark: tall hero, width cap wins", tall.size == 630, "\(tall.size)")
+    let small = WatermarkLayout(heroSize: CGSize(width: 480, height: 330))
+    check("watermark: small hero never drops below 360 pt", small.size == 360, "\(small.size)")
+    let zero = WatermarkLayout(heroSize: .zero)
+    check("watermark: zero-size hero is safe", zero.size == 360)
+    check("watermark: extends past the bottom edge of the hero", big.dy + big.size > 800, "\(big.dy + big.size)")
+}

@@ -509,6 +509,7 @@ runListingDocChecks()
 await runListingBrowserChecks()
 await runListingModelChecks()
 runAppInfoChecks()
+runWatermarkLayoutChecks()
 runDocsChecks()
 
 print("\n\(passes) passed, \(failures) failed")
