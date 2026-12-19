@@ -17,7 +17,8 @@ final class LoopbackServer: @unchecked Sendable {
         listener.newConnectionHandler = { [queue] conn in
             conn.start(queue: queue)
             conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
-                let line = String(decoding: data ?? Data(), as: UTF8.self).split(separator: "\r\n").first.map(String.init) ?? ""
+                let request = String(decoding: data ?? Data(), as: UTF8.self)
+                let line = request.split(separator: "\r\n").first.map(String.init) ?? ""
                 let path = line.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
                 let reply: Data?
                 switch path {
@@ -25,6 +26,8 @@ final class LoopbackServer: @unchecked Sendable {
                     reply = Self.http(200, body: Data(#"{"status":"ok","ready":true}"#.utf8))
                 case "/listing":
                     reply = Self.http(200, body: Data(#"{"name":"Loop","servers":[{"name":"A","hostname":"a.example","versionURL":"https://a.example/","assetURL":"https://a.example/"}]}"#.utf8))
+                case "/headers":
+                    reply = Self.http(200, body: Data(request.utf8)) // echoes the raw request so checks can see the headers sent
                 case "/big":
                     reply = Self.http(200, body: Data(repeating: 0x41, count: ServerProbe.maxBytes + 500))
                 case "/redir":
@@ -122,6 +125,17 @@ func runNetworkTransportChecks() async {
     } catch {
         check("transport: hanging server times out", Date().timeIntervalSince(start0) < 3, "\(error)")
     }
+
+    do {
+        let r = try await t.get(URL(string: "\(base)/headers")!, timeout: 2, maxBytes: ServerProbe.maxBytes,
+                                headers: ["Accept": "application/vnd.github+json", "User-Agent": "SparkLabLauncher"])
+        let echoed = String(decoding: r.body, as: UTF8.self).lowercased()
+        check("transport: extra headers are sent", echoed.contains("accept: application/vnd.github+json") && echoed.contains("user-agent: sparklablauncher"), echoed)
+        check("transport: no cookies or credentials sent", !echoed.contains("cookie:") && !echoed.contains("authorization:"), echoed)
+        let plain = try await t.get(URL(string: "\(base)/headers")!, timeout: 2, maxBytes: ServerProbe.maxBytes)
+        check("transport: probe GET without headers unchanged (no Accept override)",
+              !String(decoding: plain.body, as: UTF8.self).lowercased().contains("application/vnd.github"))
+    } catch { check("transport: headers GET", false, "\(error)") }
 
     check("transport: TCP open port -> true", await t.tcpConnect(host: "127.0.0.1", port: server.port, timeout: 2))
     server.stop()

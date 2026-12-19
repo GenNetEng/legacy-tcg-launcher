@@ -29,6 +29,17 @@ public final class LauncherModel {
     public private(set) var listingURLs: [String] = []
     /// State of the Directory view: the open listing, its entries and their status.
     public let listings: ListingBrowser
+    /// A newer release of the launcher, once one is known (automatic or manual check). Never blocks Play.
+    public private(set) var availableUpdate: AvailableUpdate?
+    /// Result of the last manual check, for the alert. Automatic checks never set it.
+    public private(set) var manualUpdateResult: UpdateResult?
+    public private(set) var isCheckingForUpdates = false
+    public private(set) var checkForUpdatesEnabled = true
+    /// The update to show in the banner: a known newer release the user has not dismissed.
+    public var bannerUpdate: AvailableUpdate? {
+        guard let u = availableUpdate, u.version != dismissedUpdate else { return nil }
+        return u
+    }
 
     private let store: ProfileStore
     private let settings: SettingsStore
@@ -37,6 +48,11 @@ public final class LauncherModel {
     private let prober: ServerProbing
     private let clientStore: ClientVariantStore
     private let patchService: ClientPatchService
+    private let updateChecker: UpdateChecker
+    private let installedVersion: String?
+    private var dismissedUpdate: String?
+    /// The one automatic update check, started the first time the window is active. No timer.
+    private var launchUpdateTask: Task<Void, Never>?
     /// The one automatic probe of every profile, done the first time the window is active. No timer.
     private var launchProbeTask: Task<Void, Never>?
     private var probeTasks: [UUID: Task<Void, Never>] = [:]
@@ -62,6 +78,8 @@ public final class LauncherModel {
                 prober: ServerProbing = ServerProbe(transport: NetworkProbeTransport()),
                 listingTransport: ProbeTransport = NetworkProbeTransport(),
                 clientDirectory: URL? = nil,
+                updateTransport: UpdateTransport = NetworkProbeTransport(),
+                installedVersion: String? = AppVersion.current(info: Bundle.main.infoDictionary),
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.now = now
@@ -73,6 +91,10 @@ public final class LauncherModel {
         self.isGameRunning = isGameRunning
         self.prober = prober
         self.sleep = sleep
+        updateChecker = UpdateChecker(transport: updateTransport)
+        self.installedVersion = installedVersion
+        checkForUpdatesEnabled = settings.checkForUpdates
+        dismissedUpdate = settings.dismissedUpdateVersion
         bundleURL = settings.bundleURL
         listingURLs = settings.listingURLs
         listings = ListingBrowser(fetcher: ListingFetcher(transport: listingTransport), prober: prober)
@@ -350,6 +372,48 @@ public final class LauncherModel {
         isActive = active
         guard active, launchProbeTask == nil else { return }
         launchProbeTask = Task { [weak self] in await self?.refreshStatuses() }
+        if checkForUpdatesEnabled {
+            launchUpdateTask = Task { [weak self] in await self?.runUpdateCheck(manual: false) }
+        }
+    }
+
+    // MARK: launcher update check (0.8.0)
+
+    /// Turns the automatic launch check on or off. False when the setting could not be saved (the in-memory value still changes).
+    @discardableResult
+    public func setCheckForUpdatesEnabled(_ on: Bool) -> Bool {
+        checkForUpdatesEnabled = on
+        return settings.setCheckForUpdates(on)
+    }
+
+    /// Check for Updates...: always runs, whatever the toggle says, and always reports. Ignored while a check is in flight.
+    public func checkForUpdates() async { await runUpdateCheck(manual: true) }
+
+    public func clearManualUpdateResult() { manualUpdateResult = nil }
+
+    /// Hides the banner for the current release; a newer release shows again.
+    public func dismissUpdate() {
+        guard let u = availableUpdate else { return }
+        dismissedUpdate = u.version
+        settings.setDismissedUpdateVersion(u.version)
+    }
+
+    /// Waits for the automatic check (for tests).
+    public func waitForUpdateCheck() async { await launchUpdateTask?.value }
+
+    private func runUpdateCheck(manual: Bool) async {
+        guard !isCheckingForUpdates else { return }
+        isCheckingForUpdates = true
+        defer { isCheckingForUpdates = false }
+        let result = await updateChecker.check(installed: installedVersion)
+        if manual { manualUpdateResult = result }
+        switch result {
+        case .available(let version, let url):
+            availableUpdate = AvailableUpdate(version: version, url: url)
+            if manual { dismissedUpdate = nil; settings.setDismissedUpdateVersion(nil) }
+        case .upToDate: availableUpdate = nil
+        case .skipped, .failed: break // an automatic failure is silent; a manual one is in manualUpdateResult
+        }
     }
 
     /// Waits for probes started by saving a profile (for tests).
