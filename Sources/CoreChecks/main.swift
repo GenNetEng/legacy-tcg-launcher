@@ -516,6 +516,7 @@ runClientPatchCardChecks()
 await runClientPatchModelChecks()
 await runClientPatchSheetChecks()
 runClientPatchStatusChecks()
+await runUpdateCheckChecks()
 await runRealBundleChecks()
 
 print("\n\(passes) passed, \(failures) failed")

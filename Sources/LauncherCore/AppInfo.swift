@@ -27,7 +27,7 @@ public enum AppInfo {
 public enum HelpLinks {
     public struct Entry: Equatable, Sendable { public let id: String; public let title: String; public let url: String }
 
-    static let repo = "https://github.com/GenNetEng/legacy-tcg-launcher"
+    public static let repo = "https://github.com/GenNetEng/legacy-tcg-launcher"
 
     public static let all: [Entry] = [
         Entry(id: "userGuide", title: "SparkLab Launcher Help", url: repo + "/blob/main/docs/user-guide.md"),

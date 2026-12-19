@@ -3,10 +3,15 @@ import Network
 
 /// Real `ProbeTransport`: `URLSession` for GETs, `NWConnection` for the TCP check. System frameworks only.
 /// Read-only: GET with no body, no cookies, no credentials, no cache. Redirects are not followed.
-public struct NetworkProbeTransport: ProbeTransport {
+public struct NetworkProbeTransport: ProbeTransport, UpdateTransport {
     public init() {}
 
     public func get(_ url: URL, timeout: TimeInterval, maxBytes: Int) async throws -> ProbeHTTPResponse {
+        try await get(url, timeout: timeout, maxBytes: maxBytes, headers: [:])
+    }
+
+    /// Same GET with fixed request headers (the update check sets Accept and User-Agent). No cookies, credentials or cache either way.
+    public func get(_ url: URL, timeout: TimeInterval, maxBytes: Int, headers: [String: String]) async throws -> ProbeHTTPResponse {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
@@ -20,6 +25,7 @@ public struct NetworkProbeTransport: ProbeTransport {
 
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "GET"
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         let start = ContinuousClock.now
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }

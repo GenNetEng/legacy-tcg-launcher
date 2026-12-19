@@ -201,18 +201,22 @@ public struct SettingsStore: Sendable {
     private struct Stored: Codable {
         var bundlePath: String?
         var listingURLs: [String]?
+        var checkForUpdates: Bool?
+        var dismissedUpdateVersion: String?
 
         init(bundlePath: String?, listingURLs: [String]?) {
             self.bundlePath = bundlePath
             self.listingURLs = listingURLs
         }
 
-        private enum Keys: String, CodingKey { case bundlePath, listingURLs }
+        private enum Keys: String, CodingKey { case bundlePath, listingURLs, checkForUpdates, dismissedUpdateVersion }
         private struct Skip: Decodable {}
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
             bundlePath = try? c.decodeIfPresent(String.self, forKey: .bundlePath)
+            checkForUpdates = try? c.decodeIfPresent(Bool.self, forKey: .checkForUpdates)
+            dismissedUpdateVersion = try? c.decodeIfPresent(String.self, forKey: .dismissedUpdateVersion)
             if var list = try? c.nestedUnkeyedContainer(forKey: .listingURLs) {
                 var urls: [String] = []
                 while !list.isAtEnd {
@@ -258,6 +262,37 @@ public struct SettingsStore: Sendable {
         var stored = readForWrite()
         stored.bundlePath = url.path
         try write(stored)
+    }
+
+    /// Whether the launcher checks for a new release at launch. On unless turned off.
+    public var checkForUpdates: Bool { read().checkForUpdates ?? true }
+
+    /// Returns false only when the file could not be written.
+    @discardableResult
+    public func setCheckForUpdates(_ on: Bool) -> Bool {
+        var stored = readForWrite()
+        stored.checkForUpdates = on
+        do { try write(stored) } catch { return false }
+        return true
+    }
+
+    /// The release version whose banner the user dismissed. A stored value that is not a valid version reads as nil.
+    public var dismissedUpdateVersion: String? {
+        read().dismissedUpdateVersion.flatMap { SemVer.parse($0)?.description }
+    }
+
+    /// Stores or (nil) clears the dismissed version. A value that is not a valid version is refused. False on refusal or write failure.
+    @discardableResult
+    public func setDismissedUpdateVersion(_ version: String?) -> Bool {
+        var stored = readForWrite()
+        if let version {
+            guard let parsed = SemVer.parse(version) else { return false }
+            stored.dismissedUpdateVersion = parsed.description
+        } else {
+            stored.dismissedUpdateVersion = nil
+        }
+        do { try write(stored) } catch { return false }
+        return true
     }
 
     /// Saved listing URLs in the order added. A stored value that no longer passes the URL rules is hidden on read and dropped on the next write.
