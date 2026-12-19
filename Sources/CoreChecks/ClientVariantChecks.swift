@@ -1,5 +1,6 @@
 import Foundation
 import LauncherCore
+import CryptoKit
 
 func makeStoredZip(_ files: [(name: String, data: Data, mode: UInt32?)]) -> Data {
     var out = Data(), central = Data()
@@ -229,6 +230,203 @@ func runClientVariantChecks() async {
         check("marker: remove deletes it", ClientMarker.read(a) == nil)
         check("marker: remove when absent is fine", (try? ClientMarker.remove(from: a)) != nil)
     }
+    // MARK: Task 5 ClientSwapper
+    func variantZip(dll: String?, exe: String) -> Data {
+        var files: [(name: String, data: Data, mode: UInt32?)] = []
+        var m2h = ""
+        if let dll { files.append((app + "Resources/Data/Managed/core.dll", Data(dll.utf8), nil)); m2h += "N\(app)Resources/Data/Managed/core.dll\n" }
+        files.append((app + "MacOS/x", Data(exe.utf8), nil)); m2h += "N\(app)MacOS/x\n"
+        return makeStoredZip([("PATCHDATA.M2H", Data(m2h.utf8), nil)] + files)
+    }
+    func offerFor(_ zip: Data, build: Int = 5840) async -> PatchOffer? {
+        let (r, _) = await fetch(["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL, build: build)), "/patch/5840/mac-repair.zip": .rawReply(status: 200, body: zip)])
+        if case .success(let o) = r { return o }
+        return nil
+    }
+    func fileData(_ b: GameBundle, _ rel: String) -> Data? { try? Data(contentsOf: b.root.appendingPathComponent("Contents/" + rel)) }
+    func leftovers(_ b: GameBundle) -> [String] {
+        let en = FileManager.default.enumerator(atPath: b.root.appendingPathComponent("Contents").path)
+        var out: [String] = []
+        while let p = en?.nextObject() as? String { let n = (p as NSString).lastPathComponent; if n.hasPrefix(".sparklab-") && n != ".sparklab-client" { out.append(p) } }
+        return out
+    }
+    func snapshot(_ b: GameBundle) -> [String: Data] {
+        var out: [String: Data] = [:]
+        let base = b.root.appendingPathComponent("Contents")
+        let en = FileManager.default.enumerator(atPath: base.path)
+        while let p = en?.nextObject() as? String { if let d = try? Data(contentsOf: base.appendingPathComponent(p)) { out[p] = d } }
+        return out
+    }
+    let hDLL = "Resources/Data/Managed/core.dll"
+    if let offerA = await offerFor(variantZip(dll: "A-dll", exe: "A-exe")),
+       let offerB = await offerFor(variantZip(dll: "B-dll", exe: "B-exe")),
+       let offerC = await offerFor(variantZip(dll: nil, exe: "C-exe")) {
+        let shaA = offerA.patch.zipSHA256, shaB = offerB.patch.zipSHA256, shaC = offerC.patch.zipSHA256
+        func fresh(name: String = "S.app", build: String = "2.95.0.5815") -> (GameBundle, ClientVariantStore) {
+            let st = ClientVariantStore(directory: tempDir())
+            for o in [offerA, offerB, offerC] { _ = try? st.save(o, serverHost: "assets.example.org") }
+            return (makeFixtureBundle(name, build: build), st)
+        }
+        func storeWithoutOriginals() -> ClientVariantStore {
+            let st = ClientVariantStore(directory: tempDir())
+            for o in [offerA, offerB, offerC] { _ = try? st.save(o, serverHost: "assets.example.org") }
+            return st
+        }
+        func swapper(_ b: GameBundle, _ st: ClientVariantStore, running: @escaping @Sendable () -> Bool = { false }) -> ClientSwapper {
+            ClientSwapper(bundle: b, store: st, isGameRunning: running)
+        }
+        func expectSwap(_ name: String, _ expected: ClientSwapError, _ body: () throws -> Void) {
+            do { try body(); check(name, false, "no error") }
+            catch let e as ClientSwapError { check(name, e == expected, "got \(e)") } catch { check(name, false, "wrong error type \(error)") }
+        }
+        do { // install and restore
+            let (b, st) = fresh()
+            let stock = snapshot(b)
+            try? swapper(b, st).install(sha256: shaA)
+            check("swap: install replaces files", fileData(b, hDLL) == Data("A-dll".utf8) && fileData(b, "MacOS/x") == Data("A-exe".utf8))
+            check("swap: install keeps MacOS mode 755", mode(b.root.appendingPathComponent("Contents/MacOS/x")) == 0o755)
+            check("swap: install writes marker", ClientMarker.read(b) == ClientMarker(build: 5840, zipSHA256: shaA))
+            check("swap: no .sparklab leftovers after install", leftovers(b).isEmpty, "\(leftovers(b))")
+            try? swapper(b, st).install(sha256: shaA)
+            check("swap: install of the installed variant is a no-op", fileData(b, "MacOS/x") == Data("A-exe".utf8) && leftovers(b).isEmpty)
+            try? swapper(b, st).restoreOriginal()
+            let after = snapshot(b)
+            check("swap: restore gives byte-identical stock files", after == stock, "\(Set(after.keys).symmetricDifference(stock.keys))")
+            check("swap: restore removes marker and keeps mode", ClientMarker.read(b) == nil && mode(b.root.appendingPathComponent("Contents/MacOS/x")) == 0o755 && leftovers(b).isEmpty)
+            // originals captured exactly once
+            try? swapper(b, st).install(sha256: shaB)
+            try? swapper(b, st).restoreOriginal()
+            check("swap: originals captured once, restore yields first bytes", snapshot(b) == stock)
+        }
+        do { // switch variant with different path sets
+            let (b, st) = fresh()
+            let stock = snapshot(b)
+            try? swapper(b, st).install(sha256: shaA)
+            try? swapper(b, st).install(sha256: shaC)
+            check("swap: A to C leaves no A file", fileData(b, hDLL) == Data("stock-dll".utf8) && fileData(b, "MacOS/x") == Data("C-exe".utf8))
+            check("swap: marker says C", ClientMarker.read(b)?.zipSHA256 == shaC)
+            try? swapper(b, st).restoreOriginal()
+            check("swap: restore after switch is stock", snapshot(b) == stock)
+        }
+        do { // game running
+            let (b, st) = fresh()
+            let before = snapshot(b)
+            expectSwap("swap: running game refused", .gameRunning) { try swapper(b, st, running: { true }).install(sha256: shaA) }
+            check("swap: running game changes nothing", snapshot(b) == before)
+            // flips to running between staging and first rename
+            let calls = NSLock(); nonisolated(unsafe) var n = 0
+            let flip: @Sendable () -> Bool = { calls.lock(); defer { calls.unlock() }; n += 1; return n >= 2 }
+            expectSwap("swap: running flip before first rename refused", .gameRunning) { try swapper(b, st, running: flip).install(sha256: shaA) }
+            check("swap: flip changes nothing and cleans up", snapshot(b) == before && leftovers(b).isEmpty, "\(leftovers(b))")
+        }
+        do { // rollback on fault
+            let (b, st) = fresh()
+            let before = snapshot(b)
+            var s = swapper(b, st); s.faultAfterRenames = 1
+            expectSwap("swap: fault throws", .io) { try s.install(sha256: shaA) }
+            check("swap: fault rolls back byte-identical", snapshot(b) == before && leftovers(b).isEmpty, "\(leftovers(b))")
+            check("swap: fault leaves marker unchanged", ClientMarker.read(b) == nil)
+        }
+        do { // crash recovery
+            let (b, st) = fresh()
+            let before = snapshot(b)
+            var s = swapper(b, st); s.abandonAfterRenames = 1
+            expectSwap("swap: simulated crash throws", .io) { try s.install(sha256: shaA) }
+            check("swap: crash leaves a journal", FileManager.default.fileExists(atPath: b.root.appendingPathComponent("Contents/.sparklab-journal.json").path))
+            try? swapper(b, st).recoverIfNeeded()
+            check("swap: recovery restores bytes, marker and removes journal", snapshot(b) == before && leftovers(b).isEmpty, "\(leftovers(b))")
+        }
+        do { // crash recovery with a previous marker
+            let (b, st) = fresh()
+            try? swapper(b, st).install(sha256: shaA)
+            let before = snapshot(b)
+            var s = swapper(b, st); s.abandonAfterRenames = 1
+            expectSwap("swap: crash during A to B throws", .io) { try s.install(sha256: shaB) }
+            try? swapper(b, st).recoverIfNeeded()
+            check("swap: recovery returns to A and its marker", snapshot(b) == before && ClientMarker.read(b)?.zipSHA256 == shaA)
+        }
+        do { // crash after marker write
+            let (b, st) = fresh()
+            let before = snapshot(b)
+            var s = swapper(b, st); s.abandonAfterMarker = true
+            expectSwap("swap: crash after marker throws", .io) { try s.install(sha256: shaA) }
+            try? swapper(b, st).recoverIfNeeded()
+            check("swap: files and marker agree after recovery", snapshot(b) == before && ClientMarker.read(b) == nil)
+        }
+        do { // journal problems and sweeping
+            let (b, st) = fresh()
+            let contents = b.root.appendingPathComponent("Contents")
+            try? Data("garbage".utf8).write(to: contents.appendingPathComponent(".sparklab-journal.json"))
+            let before = snapshot(b)
+            expectSwap("swap: unreadable journal throws", .journalUnreadable) { try swapper(b, st).recoverIfNeeded() }
+            expectSwap("swap: unreadable journal blocks install", .journalUnreadable) { try swapper(b, st).install(sha256: shaA) }
+            check("swap: unreadable journal changes nothing", snapshot(b) == before)
+            let evil = #"{"stageDir":".sparklab-stage-x","undoDir":"../u","entries":[{"path":"../../evil","stage":"a","undo":"b"}]}"#
+            try? Data(evil.utf8).write(to: contents.appendingPathComponent(".sparklab-journal.json"))
+            expectSwap("swap: hostile journal rejected", .journalUnreadable) { try swapper(b, st).recoverIfNeeded() }
+            try? FileManager.default.removeItem(at: contents.appendingPathComponent(".sparklab-journal.json"))
+            let stage = contents.appendingPathComponent(".sparklab-stage-\(UUID().uuidString)")
+            let undoEmpty = contents.appendingPathComponent(".sparklab-undo-\(UUID().uuidString)")
+            let undoFull = contents.appendingPathComponent(".sparklab-undo-\(UUID().uuidString)")
+            for d in [stage, undoEmpty, undoFull] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+            try? Data("x".utf8).write(to: stage.appendingPathComponent("0"))
+            try? Data("keep".utf8).write(to: undoFull.appendingPathComponent("0"))
+            try? swapper(b, st).recoverIfNeeded()
+            let fm = FileManager.default
+            check("swap: orphan stage folder swept", !fm.fileExists(atPath: stage.path))
+            check("swap: empty undo folder swept", !fm.fileExists(atPath: undoEmpty.path))
+            check("swap: non-empty undo folder kept", fm.fileExists(atPath: undoFull.path))
+        }
+        do { // missing variant, hand-placed forbidden path, symlink target
+            let (b, st) = fresh()
+            expectSwap("swap: unknown hash", .missingVariant) { try swapper(b, st).install(sha256: String(repeating: "0", count: 64)) }
+            expectSwap("swap: non-hex hash", .missingVariant) { try swapper(b, st).install(sha256: "../x") }
+            let evilZip = makeStoredZip([("PATCHDATA.M2H", Data("N\(app)Resources/cake.cfg\n".utf8), nil), (app + "Resources/cake.cfg", Data("hostname=evil\n".utf8), nil)])
+            let esha = SHA256.hash(data: evilZip).map { String(format: "%02x", $0) }.joined()
+            let dir = st.directory.appendingPathComponent(esha)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? evilZip.write(to: dir.appendingPathComponent("patch.zip"))
+            let rec = #"{"build":1,"zipSHA256":"\#(esha)","serverHost":"h","sourceURL":"https://h/z","files":[{"path":"Resources/cake.cfg","sha256":"0"}],"created":"2026-12-18T00:00:00Z"}"#
+            try? Data(rec.utf8).write(to: dir.appendingPathComponent("variant.json"))
+            let before = snapshot(b)
+            do { try swapper(b, st).install(sha256: esha); check("swap: hand-placed cake.cfg patch refused", false) } catch { check("swap: hand-placed cake.cfg patch refused", true) }
+            check("swap: refused patch changes nothing", snapshot(b) == before)
+            let exeURL = b.root.appendingPathComponent("Contents/MacOS/x")
+            try? FileManager.default.removeItem(at: exeURL)
+            try? FileManager.default.createSymbolicLink(at: exeURL, withDestinationURL: b.root.appendingPathComponent("Contents/Info.plist"))
+            let plistBefore = fileData(b, "Info.plist")
+            expectSwap("swap: symlink target refused", .io) { try swapper(b, st).install(sha256: shaA) }
+            check("swap: symlink target left alone", fileData(b, "Info.plist") == plistBefore && leftovers(b).isEmpty)
+        }
+        do { // D2: bundle already patched, no marker
+            let (b, st0) = fresh()
+            try? swapper(b, st0).install(sha256: shaA)
+            try? ClientMarker.remove(from: b)
+            let st = storeWithoutOriginals()  // a store that never captured this bundle's stock files
+            let patched = snapshot(b)
+            try? swapper(b, st).install(sha256: shaA)
+            check("swap: adopt writes only the marker", ClientMarker.read(b)?.zipSHA256 == shaA && snapshot(b).filter { $0.key != "Resources/.sparklab-client" } == patched.filter { $0.key != "Resources/.sparklab-client" })
+            expectSwap("swap: adopted bundle has unknown originals", .originalsUnknown) { try swapper(b, st).restoreOriginal() }
+            check("swap: failed restore changes nothing", ClientMarker.read(b)?.zipSHA256 == shaA && fileData(b, "MacOS/x") == Data("A-exe".utf8))
+        }
+        do { // D2: bundle holds A unmarked, user installs B
+            let (b, st0) = fresh()
+            try? swapper(b, st0).install(sha256: shaA)
+            try? ClientMarker.remove(from: b)
+            let st = storeWithoutOriginals()
+            try? swapper(b, st).install(sha256: shaB)
+            check("swap: A unmarked to B installs B", fileData(b, "MacOS/x") == Data("B-exe".utf8) && ClientMarker.read(b)?.zipSHA256 == shaB)
+            check("swap: A's files never saved as originals", ((try? st.originals(for: b)) ?? nil) == nil)
+        }
+        do { // originals of bundle A are not used for bundle B
+            let (a, st) = fresh(name: "OrigA.app")
+            let b = makeFixtureBundle("OrigB.app", build: "2.95.0.5815")
+            try? swapper(a, st).install(sha256: shaA)
+            try? ClientMarker.write(ClientMarker(build: 5840, zipSHA256: shaA), to: b)
+            expectSwap("swap: other bundle has no originals", .originalsUnknown) { try swapper(b, st).restoreOriginal() }
+            check("swap: other bundle untouched", fileData(b, "MacOS/x") == Data("stock-exe".utf8))
+        }
+    } else { check("swap: fixture offers", false) }
 }
 
 /// Throwaway game bundle: cake.cfg, MacOS/x (755), Info.plist with the given CFBundleVersion, one managed dll.
