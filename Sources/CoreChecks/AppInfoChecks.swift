@@ -13,6 +13,10 @@ func runAppInfoChecks() {
     check("appinfo: disclaimer names the rights holders and says to bring your own game",
           ["The Pokémon Company International", "Nintendo", "Creatures Inc.", "GAME FREAK", "your own copy"].allSatisfy(AppInfo.disclaimer.contains))
 
+    check("appinfo: game credit names the developer and publisher, in About credits",
+          AppInfo.gameCredit.contains("Dire Wolf Digital") && AppInfo.gameCredit.contains("The Pokémon Company International")
+          && AppInfo.aboutCredits.contains(AppInfo.gameCredit))
+
     let titles = AppInfo.howItWorks.map(\.title)
     check("appinfo: How It Works has unique non-empty rows",
           AppInfo.howItWorks.count == 5 && Set(titles).count == 5 && AppInfo.howItWorks.allSatisfy { !$0.title.isEmpty && !$0.text.isEmpty })
@@ -43,4 +47,5 @@ func runAppInfoChecks() {
     let readme = (try? String(contentsOfFile: "README.md", encoding: .utf8)) ?? ""
     check("readme: title is the display name", readme.hasPrefix("# \(AppInfo.displayName)\n"), String(readme.prefix(60)))
     check("readme: has a Disclaimer heading (the Help link target)", readme.contains("\n## Disclaimer\n"))
+    check("readme: carries the game credit", readme.contains(AppInfo.gameCredit))
 }
