@@ -2,6 +2,10 @@
 
 An unofficial macOS launcher with switchable server profiles for the `cake.cfg` of the legacy Pokémon Trading Card Game Online client (2.95.0.5815).
 
+Save several servers as profiles, see which are online, and press Play to point the game at one. Browse community servers through listings. Requires Apple silicon and macOS 14 or newer, and your own copy of the game.
+
+**Using it:** see the [user guide](docs/user-guide.md). Hosting a server directory: [listing format](docs/listing-format.md).
+
 ## Disclaimer
 
 Pokémon Trading Card Game Online was developed by Dire Wolf Digital and published by The Pokémon Company International.
@@ -17,6 +21,8 @@ Download `PTCGOLauncher-<version>-macos-arm64.zip` from the repository's Release
 ```
 xattr -dr com.apple.quarantine PTCGOLauncher.app
 ```
+
+On first Play macOS may ask for System Settings > Privacy & Security > App Management, which the launcher needs to edit the game's `cake.cfg`. Allow it, then press Play again.
 
 Check the download against the `.sha256` file on the release page: `shasum -a 256 PTCGOLauncher-<version>-macos-arm64.zip`.
 
