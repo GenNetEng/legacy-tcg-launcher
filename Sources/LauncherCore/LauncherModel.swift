@@ -138,7 +138,7 @@ public final class LauncherModel {
     private struct ProbeKey: Equatable, Sendable { var versionURL: String; var hostname: String }
 
     private static func serverHost(_ p: Profile) -> String {
-        ServerProbe.allowedBase(p.config.versionURL)?.host?.lowercased() ?? p.config.versionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        ClientPlanner.origin(of: p.config.versionURL) ?? p.config.versionURL.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func key(_ p: Profile) -> ProbeKey? {

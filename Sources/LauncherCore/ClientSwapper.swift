@@ -66,6 +66,11 @@ public struct ClientSwapper: Sendable {
             try capture(toCapture)
             // Paths the previous variant changed and the new one does not go back to stock.
             for o in originals where !newPaths.contains(o.path) { entries.append(SwapEntry(path: o.path, data: o.data, mode: o.mode)) }
+        } else if let oldMarker {
+            // Marker but no stock copies (adopted bundle, moved game, edited marker): only files the marker's variant
+            // already replaced may be overwritten; anything else would lose its stock bytes for good.
+            guard let old = store.record(sha256: oldMarker.zipSHA256),
+                  newPaths.allSatisfy({ p in old.files.contains { $0.path == p } }) else { throw ClientSwapError.originalsUnknown }
         }
         try perform(entries, marker: newMarker)
     }

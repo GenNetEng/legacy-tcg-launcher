@@ -40,7 +40,7 @@ public enum ClientPatch {
         for p in listed where !names.contains(p) { throw PatchError.missingEntry(PatchError.clip(p)) }
         var files: [PatchFile] = []
         for e in payload {
-            if let m = e.unixMode, (m & 0o170000) == 0o120000 { throw PatchError.symlinkEntry(e.name) }
+            if let m = e.unixMode, (m & 0o170000) == 0o120000 { throw PatchError.symlinkEntry(PatchError.clip(e.name)) }
             let rel = try relativePath(e.name)
             guard let data = try? archive.read(e) else { throw PatchError.badArchive }
             files.append(PatchFile(path: rel, data: data))
@@ -61,15 +61,16 @@ public enum ClientPatch {
         return paths
     }
 
-    /// `<Name>.app/Contents/<rest>` gives `<rest>`. Rejects traversal, absolute paths, backslashes, control
-    /// characters and the files the launcher itself owns.
+    /// `<Name>.app/Contents/<rest>` gives `<rest>`. Rejects traversal, absolute paths, backslashes, control and
+    /// non-ASCII characters (APFS case folding is wider than Swift's), wrong-case roots and the files the launcher owns.
     public static func relativePath(_ zipPath: String) throws -> String {
+        let unsafe = PatchError.unsafePath(PatchError.clip(zipPath))
         let parts = zipPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 3, parts[0].hasSuffix(".app"), parts[0].count > 4, parts[1] == "Contents" else { throw PatchError.unsafePath(zipPath) }
+        guard parts.count >= 3, parts[0].hasSuffix(".app"), parts[0].count > 4, parts[1] == "Contents" else { throw unsafe }
         let rest = Array(parts[2...])
         for c in rest {
-            if c.isEmpty || c == "." || c == ".." || c.contains("\\") || c.unicodeScalars.contains(where: { $0.value < 0x20 }) {
-                throw PatchError.unsafePath(zipPath)
+            if c.isEmpty || c == "." || c == ".." || c.contains("\\") || c.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value > 0x7e }) {
+                throw unsafe
             }
         }
         let rel = rest.joined(separator: "/")
@@ -77,9 +78,8 @@ public enum ClientPatch {
         if folded == "resources/cake.cfg" || folded == "resources/cake.cfg.orig" || rest.contains(where: { $0.lowercased().hasPrefix(".sparklab-") }) {
             throw PatchError.forbiddenPath(PatchError.clip(zipPath))
         }
-        guard folded.hasPrefix("macos/") || folded.hasPrefix("resources/data/managed/") || folded.hasPrefix("_codesignature/") else {
-            throw PatchError.unsafePath(PatchError.clip(zipPath))
-        }
+        // Exact case: one spelling per file, so originals bookkeeping and file modes never disagree on case-insensitive APFS.
+        guard rel.hasPrefix("MacOS/") || rel.hasPrefix("Resources/Data/Managed/") || rel.hasPrefix("_CodeSignature/") else { throw unsafe }
         return rel
     }
 }

@@ -116,6 +116,17 @@ func runClientVariantChecks() async {
     let longName = app + "MacOS/" + String(repeating: "a", count: 1000)
     do { _ = try ClientPatch.verify(zip: patchZip(m2h: goodM2H, extra: [(longName, dll)])); check("patch: error names clipped", false) }
     catch let PatchError.unlistedEntry(n) { check("patch: error names clipped", n.count <= 256) } catch { check("patch: error names clipped", false) }
+    // review pass: exact-case roots, ASCII names, clipped payloads
+    let lowerRoot = app + "macos/Pokemon Trading Card Game Online"
+    expectPatchError("patch: wrong-case root rejected", makeStoredZip([("PATCHDATA.M2H", Data("N\(lowerRoot)\n".utf8), nil), (lowerRoot, exe, nil)]), .unsafePath(lowerRoot))
+    let uniName = app + "Resources/Data/Managed/A\u{17F}sembly.dll"
+    expectPatchError("patch: non-ASCII name rejected", makeStoredZip([("PATCHDATA.M2H", Data("N\(uniName)\n".utf8), nil), (uniName, dll, nil)]), .unsafePath(uniName))
+    let longSym = app + "MacOS/" + String(repeating: "s", count: 1000)
+    do { _ = try ClientPatch.verify(zip: makeStoredZip([("PATCHDATA.M2H", Data("N\(longSym)\n".utf8), nil), (longSym, Data("/etc/passwd".utf8), 0o120755)])); check("patch: symlink name clipped", false) }
+    catch let PatchError.symlinkEntry(n) { check("patch: symlink name clipped", n.count <= 256) } catch { check("patch: symlink name clipped", false) }
+    let longBad = "Foo/" + String(repeating: "b", count: 1000)
+    do { _ = try ClientPatch.relativePath(longBad); check("patch: unsafe path clipped", false) }
+    catch let PatchError.unsafePath(n) { check("patch: unsafe path clipped", n.count <= 256) } catch { check("patch: unsafe path clipped", false) }
     expectPatchError("patch: CRLF in PATCHDATA rejected", patchZip(m2h: goodM2H.replacingOccurrences(of: "\n", with: "\r\n")), .badPatchData)
 
     // MARK: Task 3 PatchFetcher
@@ -389,7 +400,7 @@ func runClientVariantChecks() async {
             let rec = #"{"build":1,"zipSHA256":"\#(esha)","serverHost":"h","sourceURL":"https://h/z","files":[{"path":"Resources/cake.cfg","sha256":"0"}],"created":"2026-12-18T00:00:00Z"}"#
             try? Data(rec.utf8).write(to: dir.appendingPathComponent("variant.json"))
             let before = snapshot(b)
-            do { try swapper(b, st).install(sha256: esha); check("swap: hand-placed cake.cfg patch refused", false) } catch { check("swap: hand-placed cake.cfg patch refused", true) }
+            expectSwap("swap: hand-placed cake.cfg patch refused", .verifyFailed) { try swapper(b, st).install(sha256: esha) }
             check("swap: refused patch changes nothing", snapshot(b) == before)
             let exeURL = b.root.appendingPathComponent("Contents/MacOS/x")
             try? FileManager.default.removeItem(at: exeURL)
@@ -417,6 +428,15 @@ func runClientVariantChecks() async {
             try? swapper(b, st).install(sha256: shaB)
             check("swap: A unmarked to B installs B", fileData(b, "MacOS/x") == Data("B-exe".utf8) && ClientMarker.read(b)?.zipSHA256 == shaB)
             check("swap: A's files never saved as originals", ((try? st.originals(for: b)) ?? nil) == nil)
+        }
+        do { // marker without originals: never overwrite stock paths the marker's variant did not cover
+            let (b, _) = fresh()
+            try? Data("C-exe".utf8).write(to: b.root.appendingPathComponent("Contents/MacOS/x"))
+            let st = storeWithoutOriginals()
+            try? swapper(b, st).install(sha256: shaC)  // adopts C: marker only
+            check("swap: adopt C fixture", ClientMarker.read(b)?.zipSHA256 == shaC)
+            expectSwap("swap: marker without originals refuses uncovered paths", .originalsUnknown) { try swapper(b, st).install(sha256: shaA) }
+            check("swap: refused install keeps stock dll and marker", fileData(b, hDLL) == Data("stock-dll".utf8) && ClientMarker.read(b)?.zipSHA256 == shaC && leftovers(b).isEmpty)
         }
         do { // originals of bundle A are not used for bundle B
             let (a, st) = fresh(name: "OrigA.app")
@@ -450,6 +470,10 @@ func runClientVariantChecks() async {
             check("planner: bad hash '\(bad.prefix(8))' is missingVariant", decide(ClientBinding(build: 5840, zipSHA256: bad, serverHost: "assets.example.org"), nil) == .missingVariant)
         }
         check("planner: unparsable versionURL treats binding as unbound", decide(bind, nil, url: "not a url") == .none)
+        check("planner: binding for another port is unbound", decide(bind, nil, url: "https://assets.example.org:8443/") == .none)
+        check("planner: explicit :443 still matches", decide(bind, nil, url: "https://assets.example.org:443/") == .install(sha256: h1))
+        check("planner: http url is unbound", decide(bind, nil, url: "http://assets.example.org/") == .none)
+        check("planner: port binding matches its own port", decide(ClientBinding(build: 5840, zipSHA256: h1, serverHost: "assets.example.org:8443"), nil, url: "https://assets.example.org:8443/") == .install(sha256: h1))
         check("stale: newer server build", PatchStaleness.evaluate(binding: bind, serverBuild: 5900, zipSHA256: h1) == .newBuild(5900))
         check("stale: same build, hash changed", PatchStaleness.evaluate(binding: bind, serverBuild: 5840, zipSHA256: h2) == .hashChanged)
         check("stale: same build, same hash", PatchStaleness.evaluate(binding: bind, serverBuild: 5840, zipSHA256: h1) == .current)
@@ -565,6 +589,10 @@ func runClientVariantChecks() async {
             let res = try? await g.play(plainP)
             check("play-client: unknown originals launches with a note", res?.clientNote == .originalsUnknown && op.opened.count == 1 && fileData(b, "MacOS/x") == Data("A-exe".utf8))
         }
+        check("status: clientSwapFailed copy", StatusMessages.launch(.clientSwapFailed(.io)).text == "Couldn't switch the game client. Nothing was launched." && StatusMessages.launch(.clientSwapFailed(.io)).kind == .error)
+        check("status: no note is the plain launched text", StatusMessages.launched("X", note: nil).text == StatusMessages.launched("X").text)
+        check("status: missingVariant note", StatusMessages.launched("X", note: .missingVariant).text.contains("isn't saved on this Mac"))
+        check("status: originalsUnknown note", StatusMessages.launched("X", note: .originalsUnknown).text.contains("reinstall the game"))
         // MARK: approval service
         do {
             let st = ClientVariantStore(directory: tempDir())
@@ -613,9 +641,9 @@ func runClientVariantChecks() async {
                 await MainActor.run { _ = saveEdit(m) { $0.name = "Renamed" } }
                 let kept = await MainActor.run { m.profiles.first?.clientBinding?.zipSHA256 }
                 check("model: name edit keeps the binding", kept == shaA && (try? ps.get(made.id))?.clientBinding?.zipSHA256 == shaA)
-                await MainActor.run { _ = saveEdit(m) { $0.config.hostname = "other.example.org"; $0.config.versionURL = "https://other.example.org/"; $0.config.assetURL = "https://other.example.org/" } }
+                await MainActor.run { _ = saveEdit(m) { $0.config.versionURL = "https://assets.example.org:8443/" } }
                 let cleared = await MainActor.run { m.profiles.first?.clientBinding }
-                check("model: changing the server clears the binding", cleared == nil && (try? ps.get(made.id))?.clientBinding == nil)
+                check("model: changing the server port clears the binding", cleared == nil && (try? ps.get(made.id))?.clientBinding == nil)
                 await m.play()
                 check("model: unbound Play restores stock", fileData(fixture, "MacOS/x") == Data("stock-exe".utf8) && ClientMarker.read(fixture) == nil)
             } else { check("model: fixture profile", false) }
