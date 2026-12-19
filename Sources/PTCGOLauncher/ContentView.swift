@@ -225,8 +225,14 @@ private struct EmptyState: View {
 
 // MARK: play tab
 
+private struct OfferItem: Identifiable {
+    let offer: PatchOffer
+    var id: String { offer.patch.zipSHA256 + String(offer.build) }
+}
+
 private struct PlayHero: View {
     @Bindable var model: LauncherModel
+    @State private var showRestore = false
 
     var body: some View {
         if let p = model.selectedProfile {
@@ -246,7 +252,17 @@ private struct PlayHero: View {
                     .background(Capsule().fill(Color.bg.opacity(0.7)))
                     .overlay(Capsule().strokeBorder(Color.hairlineStrong))
                     .accessibilityElement(children: .ignore).accessibilityLabel(pres.accessibilityLabel)
-                    if let warning = pres.versionWarning {
+                    let patch = model.patchCard
+                    if patch.state != .none {
+                        ClientPatchCardView(card: patch) { id in
+                            switch id {
+                            case .apply, .review: Task { await model.requestPatchOffer() }
+                            case .restore: showRestore = true
+                            case .retry: Task { await model.retryPatch() }
+                            case .dismiss: model.dismissPatchError()
+                            }
+                        }
+                    } else if let warning = pres.versionWarning {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.warnYellow).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
@@ -281,6 +297,16 @@ private struct PlayHero: View {
                 .padding(28)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(GridPaper().overlay { GeometryReader { geo in HeroWatermark(layout: WatermarkLayout(heroSize: geo.size)) } }.clipped())
+            }
+            .task(id: p.id) { await model.checkPatchStaleness() } // bound profiles only; capped, never blocks Play
+            // Keyed on the offer, so a new offer always opens the dialog. Apply consumes the offer, which closes it.
+            .sheet(item: Binding(get: { model.pendingOffer.map(OfferItem.init) }, set: { if $0 == nil { model.cancelPatch() } })) { item in
+                ConsentSheetView(sheet: ConsentSheet(offer: item.offer), cancel: { model.cancelPatch() },
+                                 apply: { Task { await model.confirmPatch() } })
+            }
+            .sheet(isPresented: $showRestore) {
+                RestoreSheetView(sheet: RestoreSheet(fileCount: model.restoreFileCount), cancel: { showRestore = false },
+                                 restore: { showRestore = false; Task { await model.restoreOriginalClient() } })
             }
         }
     }
@@ -404,7 +430,7 @@ private struct BottomBar: View {
             }
             .buttonStyle(PlayButtonStyle())
             .keyboardShortcut(model.isEditing ? nil : KeyboardShortcut.defaultAction)
-            .disabled(model.playBlocker != nil || model.isLaunching)
+            .disabled(model.playBlocker != nil || model.isLaunching || model.isPatching)
             .accessibilityLabel("Play")
         }
         .padding(.horizontal, 24).frame(height: 84).background(Color.surface)

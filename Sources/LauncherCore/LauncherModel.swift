@@ -107,7 +107,7 @@ public final class LauncherModel {
     private func recoverClient() {
         guard let bundle, !gameRunning else { return }
         do { try ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { [isGameRunning] in isGameRunning(bundle) }).recoverIfNeeded() }
-        catch { status = Status(text: "An interrupted game client change couldn't be undone. Reinstall the game to get its stock files back.", kind: .error) }
+        catch { status = StatusMessages.clientRecoveryFailed }
         readInstalledBuild()
     }
 
@@ -121,6 +121,143 @@ public final class LauncherModel {
         } catch {
             status = Status(text: "Couldn't save the server patch approval.", kind: .error)
             return false
+        }
+    }
+
+    // MARK: client patching (U1 to U4)
+
+    /// The offer the consent dialog is showing. Holding one stores and binds nothing.
+    public private(set) var pendingOffer: PatchOffer?
+    public private(set) var isFetchingOffer = false
+    public private(set) var isPatching = false
+    /// Last swap failure, shown on the card until the next attempt or `dismissPatchError`.
+    public private(set) var patchError: ClientSwapError?
+    private var stalenessByProfile: [UUID: PatchStaleness] = [:]
+    /// Profiles already checked this session: the check downloads the patch zip, so it runs once unless forced.
+    private var stalenessChecked: Set<UUID> = []
+    private var patchFailedOnRestore = false
+
+    public var patchStaleness: PatchStaleness? { selectedID.flatMap { stalenessByProfile[$0] } }
+
+    /// The card the Play tab shows for the selected profile.
+    public var patchCard: ClientPatchCard {
+        let profile = selectedProfile
+        let st = profile.flatMap { statuses[$0.id] }
+        let origin = profile.flatMap { ClientPlanner.origin(of: $0.config.versionURL) }
+        let binding = profile?.clientBinding.flatMap { origin != nil && $0.serverHost.lowercased() == origin ? $0 : nil }
+        return ClientPatchCard(comparison: ClientVersion.compare(server: st?.serverClientBuild, installed: installedBuild),
+                               patchPublished: st?.patchPublished ?? false, binding: binding,
+                               marker: bundle.flatMap { ClientMarker.read($0) }, staleness: patchStaleness,
+                               swapError: patchError, busy: isPatching, failedWhileRestoring: patchFailedOnRestore)
+    }
+
+    /// Files a restore would put back: the selected profile's stored patch, 5 when its record is unknown.
+    public var restoreFileCount: Int {
+        selectedProfile?.clientBinding.flatMap { clientStore.record(sha256: $0.zipSHA256)?.files.count } ?? 5
+    }
+
+    public func dismissPatchError() { patchError = nil; patchFailedOnRestore = false }
+
+    /// Try again after a failure: a failed restore restores again; a failed apply fetches a fresh offer for consent.
+    public func retryPatch() async {
+        if patchFailedOnRestore { await restoreOriginalClient() } else { await requestPatchOffer() }
+    }
+    public func cancelPatch() { pendingOffer = nil }
+
+    /// Fetches and verifies the server's patch. No side effects: nothing is stored, bound or written.
+    public func requestPatchOffer() async {
+        guard let profile = selectedProfile, !isPatching, !isFetchingOffer, !isLaunching else { return }
+        patchError = nil; patchFailedOnRestore = false
+        isFetchingOffer = true
+        defer { isFetchingOffer = false }
+        do { pendingOffer = try await patchService.offer(versionURL: profile.config.versionURL) }
+        catch {
+            pendingOffer = nil
+            status = Status(text: "Couldn't get the server's client patch: \(Self.reason(error)).", kind: .error)
+        }
+    }
+
+    /// The owner approved the pending offer: bind it to the profile and install it. Failure leaves nothing bound.
+    public func confirmPatch() async {
+        guard let offer = pendingOffer, let profile = selectedProfile, let bundle, !isPatching, !isLaunching else { return }
+        patchError = nil; patchFailedOnRestore = false
+        if isGameRunning(bundle) { patchError = .gameRunning; status = StatusMessages.gameRunning; return }
+        pendingOffer = nil // the consent was given for this attempt only; Try again asks again
+        let previous = profile.clientBinding
+        isPatching = true
+        defer { isPatching = false; readInstalledBuild() }
+        do {
+            let updated = try patchService.approve(offer, for: profile.id)
+            if let i = profiles.firstIndex(where: { $0.id == profile.id }) { profiles[i] = updated }
+        } catch {
+            status = Status(text: "Couldn't save the server patch approval.", kind: .error)
+            return
+        }
+        let running = isGameRunning, sha = offer.patch.zipSHA256
+        let swapper = ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { running(bundle) })
+        do {
+            try await Task.detached { try swapper.install(sha256: sha) }.value
+            stalenessByProfile[profile.id] = nil; stalenessChecked.remove(profile.id)
+            status = Status(text: "Client patch installed (build \(offer.build)).", kind: .info)
+        } catch {
+            setBinding(previous, for: profile.id) // a failed Review keeps the patch that was already working
+            patchError = error as? ClientSwapError ?? .io
+        }
+    }
+
+    /// Puts the stock game files back and clears the selected profile's binding.
+    public func restoreOriginalClient() async {
+        guard let profile = selectedProfile, let bundle, !isPatching, !isLaunching else { return }
+        patchError = nil; patchFailedOnRestore = false
+        if isGameRunning(bundle) { patchError = .gameRunning; patchFailedOnRestore = true; status = StatusMessages.gameRunning; return }
+        isPatching = true
+        defer { isPatching = false; readInstalledBuild() }
+        let running = isGameRunning
+        let swapper = ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { running(bundle) })
+        do {
+            if ClientMarker.read(bundle) != nil { try await Task.detached { try swapper.restoreOriginal() }.value }
+            setBinding(nil, for: profile.id)
+            stalenessByProfile[profile.id] = nil; stalenessChecked.remove(profile.id)
+            pendingOffer = nil
+            status = Status(text: "Original game files restored.", kind: .info)
+        } catch { patchError = error as? ClientSwapError ?? .io; patchFailedOnRestore = true }
+    }
+
+    /// Bound profiles only: one fetch, capped at 5 s, never throws and never blocks Play. No result leaves it unknown.
+    public func checkPatchStaleness(force: Bool = false) async {
+        guard let profile = selectedProfile, let binding = profile.clientBinding, force || !stalenessChecked.contains(profile.id) else { return }
+        stalenessChecked.insert(profile.id)
+        let service = patchService, url = profile.config.versionURL, sleeper = sleep
+        let offer: PatchOffer? = await withTaskGroup(of: PatchOffer?.self) { group in
+            group.addTask { try? await service.offer(versionURL: url) }
+            group.addTask { try? await sleeper(.seconds(5)); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        // A confirm or restore may have finished while the fetch ran: only write for the binding the check started with.
+        guard let offer, profiles.first(where: { $0.id == profile.id })?.clientBinding?.zipSHA256 == binding.zipSHA256 else { return }
+        stalenessByProfile[profile.id] = PatchStaleness.evaluate(binding: binding, serverBuild: offer.build, zipSHA256: offer.patch.zipSHA256)
+    }
+
+    private func setBinding(_ binding: ClientBinding?, for id: UUID) {
+        guard var p = try? store.get(id) else { return }
+        p.clientBinding = binding
+        try? store.update(p)
+        if let i = profiles.firstIndex(where: { $0.id == id }) { profiles[i].clientBinding = binding }
+    }
+
+    private static func reason(_ error: Error) -> String {
+        switch error as? PatchFetchError {
+        case .noManifest?: return "the server's manifest isn't readable"
+        case .noPatchLink?: return "the server publishes no patch"
+        case .insecureURL?: return "the patch link isn't HTTPS"
+        case .hostMismatch?: return "the patch link points to a different host"
+        case .network?: return "the download failed"
+        case .badStatus(let n)?: return "the server answered HTTP \(n)"
+        case .tooLarge?: return "the file is too large"
+        case .invalid?: return "the file failed verification"
+        case nil: return "unexpected error"
         }
     }
 
@@ -398,6 +535,7 @@ public final class LauncherModel {
     public func select(_ id: UUID?) {
         guard !isEditing else { return }
         selectedID = id
+        pendingOffer = nil; patchError = nil; patchFailedOnRestore = false // an offer or failure belongs to the profile it was made for
         revalidate()
     }
 
@@ -461,6 +599,7 @@ public final class LauncherModel {
     // MARK: play
 
     public func play() async {
+        guard !isPatching else { return } // never swap the client under a patch install or restore
         if let blocker = playBlocker {
             switch blocker {
             case .gameRunning: status = StatusMessages.gameRunning
@@ -484,6 +623,7 @@ public final class LauncherModel {
             let result = try await launcher.play(profile)
             lastAppliedID = profile.id
             status = StatusMessages.launched(profile.name, note: result.clientNote)
+            if profile.clientBinding != nil { Task { await checkPatchStaleness() } } // after launch; never delays Play
         } catch let e as LaunchError {
             status = StatusMessages.launch(e)
         } catch {

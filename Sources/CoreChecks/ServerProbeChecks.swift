@@ -14,6 +14,9 @@ final class FakeProbeTransport: ProbeTransport, @unchecked Sendable {
     private(set) var requested: [URL] = []
     private(set) var tcpCalls: [(host: String, port: Int)] = []
 
+    func setRoutes(_ r: [String: Route]) { lock.withLock { routes = r } }
+    func clearRequests() { lock.withLock { requested = [] } }
+
     init(routes: [String: Route], tcpOpen: Bool = true) {
         self.routes = routes
         self.tcpOpen = tcpOpen

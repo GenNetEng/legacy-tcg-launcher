@@ -12,15 +12,18 @@ public struct ServerStatus: Equatable, Sendable {
     public var reason: String?
     /// The server's `LatestMacClientVersion`, when its manifest was readable.
     public var serverClientBuild: Int?
+    /// The manifest links a client patch (`MacClientDownloadLink`, https). Says nothing about whether the patch is safe.
+    public var patchPublished: Bool
 
     public init(state: ServerState, latencyMs: Int? = nil, banner: String? = nil,
-                derivedName: String? = nil, reason: String? = nil, serverClientBuild: Int? = nil) {
+                derivedName: String? = nil, reason: String? = nil, serverClientBuild: Int? = nil, patchPublished: Bool = false) {
         self.state = state
         self.latencyMs = latencyMs
         self.banner = banner
         self.derivedName = derivedName
         self.reason = reason
         self.serverClientBuild = serverClientBuild
+        self.patchPublished = patchPublished
     }
 }
 
@@ -100,9 +103,13 @@ public struct ServerProbe: Sendable, ServerProbing {
         var banner: String?
         if case .success(let m) = motd, m.statusCode == 200 { banner = Self.banner(from: m.body) }
         var build: Int?
-        if case .success(let m) = manifest, m.statusCode == 200 { build = ClientVersion.serverBuild(fromManifest: m.body) }
+        var published = false
+        if case .success(let m) = manifest, m.statusCode == 200 {
+            build = ClientVersion.serverBuild(fromManifest: m.body)
+            published = ClientVersion.patchLinkPublished(inManifest: m.body)
+        }
         return ServerStatus(state: state, latencyMs: response.elapsedMs, banner: banner,
-                            derivedName: banner.flatMap(Self.deriveName(fromBanner:)), serverClientBuild: build)
+                            derivedName: banner.flatMap(Self.deriveName(fromBanner:)), serverClientBuild: build, patchPublished: published)
     }
 
     /// "Welcome to Foo!" -> "Foo". Nil when nothing usable remains.
