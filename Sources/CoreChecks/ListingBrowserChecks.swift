@@ -309,8 +309,8 @@ func runListingModelChecks() async {
     check("listing model: remove drops the URL, the selection and the persisted entry",
           m.listingURLs.isEmpty && m.listings.selectedURL == nil && model(dir, t).listingURLs.isEmpty)
 
-    // #84: a failed write keeps the listing and tells the user.
-    do {
+    // #84: a failed write keeps the listing and tells the user. (Skipped as root: a read-only directory is still writable.)
+    if getuid() != 0 {
         let d = tempDir()
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: d.path) }
         let m4 = model(d, t)

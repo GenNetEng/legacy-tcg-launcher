@@ -118,6 +118,8 @@ func runListingParserChecks() {
     check("listing name: leading ZWJ stripped", nameOf(zwj + man) == "\u{1F468}")
     check("listing name: trailing ZWJ stripped", nameOf(man + zwj) == "\u{1F468}")
     check("listing name: doubled ZWJ stripped", nameOf(man + zwj + zwj + woman) == "\u{1F468}\u{1F469}", "\(String(describing: nameOf(man + zwj + zwj + woman)))")
+    check("listing name: ZWJ after a letter plus VS16, or after a text symbol, stripped", nameOf("A\\ufe0f" + zwj + man) == "A\u{FE0F}\u{1F468}" && nameOf("\\u00a9" + zwj + man) == "\u{A9}\u{1F468}")
+    check("listing name: a chain of 200 joined emoji is refused (scalar cap)", nameOf(Array(repeating: man, count: 200).joined(separator: zwj)) == nil)
     check("listing name: ZWNJ and bidi still stripped between emoji", nameOf(man + "\\u200c\\u202e" + woman) == "\u{1F468}\u{1F469}")
     check("listing name: ZWJ separated from an emoji by a bidi mark is stripped", nameOf(man + "\\u202e" + zwj + woman) == "\u{1F468}\u{1F469}")
     // L5/L6 (review): hostile and odd input ends in a clean result, never a crash.
@@ -299,9 +301,13 @@ func runListingStoreChecks() throws {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: d.path); try? FileManager.default.removeItem(at: d) }
         let st = SettingsStore(directory: d)
         _ = st.addListingURL("https://dir.example/a.json")
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: d.path)
-        check("listing store #84: remove with an unwritable settings file returns false and keeps the listing",
-              st.removeListingURL("https://dir.example/a.json") == false && st.listingURLs == ["https://dir.example/a.json"])
+        if getuid() == 0 {
+            print("SKIP  listing store #84: running as root, a read-only directory is still writable")
+        } else {
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: d.path)
+            check("listing store #84: remove with an unwritable settings file returns false and keeps the listing",
+                  st.removeListingURL("https://dir.example/a.json") == false && st.listingURLs == ["https://dir.example/a.json"])
+        }
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: d.path)
         check("listing store #84: remove succeeds once writable", st.removeListingURL("https://dir.example/a.json") && st.listingURLs.isEmpty)
         check("listing store #84: removing an unknown URL is not a failure", st.removeListingURL("https://never.example/x"))
