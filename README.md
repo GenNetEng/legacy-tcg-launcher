@@ -1,8 +1,8 @@
 # SparkLab's Legacy TCG Launcher
 
-An unofficial macOS launcher with switchable server profiles for the `cake.cfg` of the legacy Pokémon Trading Card Game Online client (2.95.0.5815).
+An unofficial macOS launcher with switchable server profiles for the `cake.cfg` of the legacy Pokémon Trading Card Game Online client (2.95.0.5815, and 5840 through a server's client patch).
 
-Save several servers as profiles, see which are online, and press Play to point the game at one. Browse community servers through listings. Requires Apple silicon and macOS 14 or newer, and your own copy of the game.
+Save several servers as profiles, see which are online, and press Play to point the game at one. Browse community servers through listings. If a server expects a modified client, the launcher can apply the server's published client patch, only after showing you what it is and getting your OK, and restore the original files afterwards. Requires Apple silicon and macOS 14 or newer, and your own copy of the game.
 
 **Using it:** see the [user guide](docs/user-guide.md). Hosting a server directory: [listing format](docs/listing-format.md).
 
@@ -10,7 +10,15 @@ Save several servers as profiles, see which are online, and press Play to point 
 
 Pokémon Trading Card Game Online was developed by Dire Wolf Digital and published by The Pokémon Company International.
 
-This is an unofficial, fan-made launcher for macOS only. It is not affiliated with, endorsed by, or sponsored by The Pokémon Company International, The Pokémon Company, Nintendo, Creatures Inc., or GAME FREAK. Pokémon and Pokémon Trading Card Game Online are trademarks of their respective owners. This project does not include, distribute, or modify the game client other than the server settings in `cake.cfg` of your own installation. You must supply your own copy of the game.
+This is an unofficial, fan-made launcher for macOS only. It is not affiliated with, endorsed by, or sponsored by The Pokémon Company International, The Pokémon Company, Nintendo, Creatures Inc., or GAME FREAK. Pokémon and Pokémon Trading Card Game Online are trademarks of their respective owners. This project does not include or distribute the game client. It changes your own installation in two ways only: the server settings in `cake.cfg`, and, if you choose to apply a server's published client patch, the few game files that patch replaces (the originals are saved and can be restored). You must supply your own copy of the game.
+
+## Related projects
+
+This launcher builds on community work. If you want to run a server, use Windows or Linux, or find more servers, start here:
+
+- [Spirit-PTCGO](https://github.com/Bratah123/Spirit-PTCGO): the open-source server emulator for the 2.95.0.5815 client.
+- [libre-tcg-online-launcher](https://github.com/LibreSoldier/libre-tcg-online-launcher): the launcher for Windows and Linux.
+- [ptcgotop.com](https://ptcgotop.com): community resources for the legacy client.
 
 ## Install from a release
 

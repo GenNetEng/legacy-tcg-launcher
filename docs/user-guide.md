@@ -84,7 +84,7 @@ Some servers run a newer game client than the one you have installed, and the st
 
 ## Rolling back
 
-The first Play saves your original `cake.cfg` as `cake.cfg.orig` in the same folder (inside the game bundle, `Contents/Resources`). To undo everything the launcher did, quit the game and copy `cake.cfg.orig` over `cake.cfg`.
+The first Play saves your original `cake.cfg` as `cake.cfg.orig` in the same folder (inside the game bundle, `Contents/Resources`). To undo the server setting the launcher wrote, quit the game and copy `cake.cfg.orig` over `cake.cfg`. If you applied a client patch, press **Restore original** on that server's card first (see [Client patching](#client-patching)); Restore is refused while the game is running.
 
 ## Troubleshooting
 
@@ -92,10 +92,16 @@ The first Play saves your original `cake.cfg` as `cake.cfg.orig` in the same fol
 - **Play says it could not write cake.cfg**: allow the launcher under System Settings > Privacy & Security > **App Management**, then press Play again.
 - **"invalid" next to the game path**: the chosen app has no `cake.cfg`. Press **Change** and pick the game.
 - **"Error during update" in the game**: the server expects a newer client. If its card offers **Apply server patch…**, see [Client patching](#client-patching). Otherwise ask the server's operator for a client patch.
-- **macOS asks to let the game access your Desktop folder**: this most likely happens because the game app itself sits in Desktop, Documents or Downloads, which macOS protects. It is not part of client patching; keeping the game in Applications should avoid it.
+- **macOS asks to let the game access your Desktop folder**: macOS shows this when the game app sits in Desktop, Documents or Downloads, which it protects (seen in testing with the game on the Desktop; not yet checked for a game in Applications). It is not part of client patching; keeping the game in Applications should avoid it.
 - **A client patch could not be applied**: the card says why. Quit the game and try again; if it says the original files were not saved or an interrupted change could not be undone, reinstall the game.
 - **Game still running**: quit it first; Play will not switch servers underneath a running game.
 - **A server shows Offline but others work**: check the Server URL and Hostname on the Edit tab.
 - **A listing "Couldn't load"**: the URL must be https, return the file directly (no redirect), and match the [format](listing-format.md).
 - **Profiles file unreadable**: the launcher leaves it untouched and says so. Fix or remove `~/Library/Application Support/PTCGOLauncher/profiles.json`.
 - **Something else**: Help > Report an Issue… opens the issue tracker.
+
+## Related projects
+
+- [Spirit-PTCGO](https://github.com/Bratah123/Spirit-PTCGO): open-source server emulator for the 2.95.0.5815 client, if you want to host your own server.
+- [libre-tcg-online-launcher](https://github.com/LibreSoldier/libre-tcg-online-launcher): launcher for Windows and Linux.
+- [ptcgotop.com](https://ptcgotop.com): community resources for the legacy client.
