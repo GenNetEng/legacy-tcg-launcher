@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>0.7.0 client patching mockup</title>
+<style>
+:root{--bg:#0a0e0c;--surface:#131a16;--raised:#1a231e;--border:#1c2621;--bs:#2a3730;--text:#c4d1cc;--ts:#e4ede8;--tm:rgba(196,209,204,.65);--primary:#5a9e8a;--onp:#0a0e0c;--warn:#ffd700;--off:#e8604c}
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:#050706;color:var(--text);font:13px -apple-system,"SF Pro Text",system-ui,sans-serif}
+h1{font:600 15px system-ui;color:var(--ts);margin:0 0 4px}
+.sub{color:var(--tm);margin:0 0 20px}
+.grid{display:grid;grid-template-columns:repeat(2,640px);gap:28px 28px}
+.lbl{font:600 11px ui-monospace,Menlo,monospace;color:var(--primary);margin:0 0 8px;letter-spacing:.04em}
+.win{height:480px;background:var(--bg);border:1px solid var(--bs);border-radius:10px;position:relative;overflow:hidden;
+ background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:28px 28px}
+.hero{padding:28px}
+.title{font:600 32px ui-rounded,system-ui;color:var(--ts);margin:0 0 14px}
+.pill{display:inline-flex;gap:8px;align-items:center;height:26px;padding:0 12px;border-radius:13px;background:rgba(10,14,12,.7);border:1px solid var(--bs);color:var(--ts);font-weight:600;margin-bottom:14px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--primary)}
+.card{max-width:520px;border-radius:8px;padding:12px;display:flex;gap:10px;align-items:flex-start;margin-bottom:12px}
+.card.warn{background:rgba(255,215,0,.1);border:1px solid rgba(255,215,0,.5)}
+.card.ok{background:rgba(90,158,138,.1);border:1px solid rgba(90,158,138,.5)}
+.card.bad{background:rgba(232,96,76,.1);border:1px solid rgba(232,96,76,.5)}
+.card b{color:var(--ts);display:block;margin-bottom:2px}
+.card .t{color:var(--ts)}.card .m{color:var(--tm);margin-top:2px}
+.acts{display:flex;gap:8px;margin-top:10px}
+.btn{height:30px;padding:0 14px;border-radius:6px;font:600 13px system-ui;display:inline-flex;align-items:center;border:1px solid var(--bs);background:var(--raised);color:var(--ts)}
+.btn.p{background:var(--primary);border-color:var(--primary);color:var(--onp)}
+.btn.ghost{background:none;border-color:transparent;color:var(--primary)}
+.btn.dis{opacity:.4}
+.info{position:absolute;left:28px;right:28px;bottom:24px;display:flex;gap:10px}
+.info div{flex:1;background:var(--surface);border:1px solid var(--bs);border-radius:8px;padding:8px 12px}
+.info small{display:block;color:var(--tm);font-size:11px}.info span{color:var(--ts);font:12px ui-monospace,Menlo,monospace}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.55)}
+.sheet{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:560px;background:var(--surface);border:1px solid var(--bs);border-radius:10px;padding:20px 24px}
+.sheet h2{margin:0 0 8px;font:600 17px system-ui;color:var(--ts)}
+.sheet p{margin:0 0 10px;line-height:1.45}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:4px 12px;background:var(--bg);border:1px solid var(--bs);border-radius:6px;padding:10px 12px;margin:10px 0;font:12px ui-monospace,Menlo,monospace;color:var(--ts)}
+.kv i{font:normal 11px system-ui;color:var(--tm);align-self:center}
+.kv u{text-decoration:none;word-break:break-all}
+.sheet .acts{justify-content:flex-end;margin-top:14px}
+.notes{max-width:1308px;margin-top:28px;color:var(--text);line-height:1.5}
+.notes li{margin-bottom:4px}
+</style></head><body>
+<h1>0.7.0 client patching: mockup for approval (#97, PR 2)</h1>
+<p class="sub">Static mockup, fake data, DESIGN.md tokens. Plays tab hero only; sidebar and tab bar unchanged and omitted. Discarded after approval.</p>
+<div class="grid">
+
+<div><p class="lbl">A. SERVER AHEAD, PATCH PUBLISHED (replaces "Play still works; the game may not run.")</p>
+<div class="win"><div class="hero">
+<div class="title">PTCGO Revival</div>
+<div class="pill"><span class="dot"></span>Online · 41 ms</div>
+<div class="card warn"><span style="color:var(--warn)">▲</span><div>
+<b>Client version mismatch</b>
+<div class="t">Server expects build 5840, you have 5815.</div>
+<div class="m">This server publishes a client patch. Play still works, but the game may not run without it.</div>
+<div class="acts"><span class="btn p">Apply server patch…</span></div></div></div>
+<div class="info"><div><small>Server</small><span>assets.93013302.xyz</span></div><div><small>Game port</small><span>3478</span></div><div><small>Latency</small><span>41 ms</span></div><div><small>Last checked</small><span>just now</span></div></div>
+</div></div></div>
+
+<div><p class="lbl">B. CONSENT DIALOG (Cancel is the default button; nothing is stored until Apply)</p>
+<div class="win"><div class="hero"><div class="title">PTCGO Revival</div></div><div class="scrim"></div>
+<div class="sheet">
+<h2>Apply client patch from assets.93013302.xyz?</h2>
+<p>Client patching replaces the game's own program files with files published by this server's operator. The patch is not from the game's publisher and it runs with your account's permissions. Only continue if you trust this server. You can restore the original files at any time.</p>
+<div class="kv"><i>Server</i><u>assets.93013302.xyz</u><i>Download</i><u>https://assets.93013302.xyz/patch/5840/mac-repair.zip</u><i>Build</i><u>5840</u><i>SHA-256</i><u>f6638fe6e963e190e47bb0659378f52254b784d54082030d207cf4129e72222e</u><i>Replaces</i><u>MacOS/Pokemon Trading Card Game Online<br>Resources/Data/Managed/core.dll, pie-src.dll, FreeTypeInterop.dll<br>_CodeSignature/CodeResources</u></div>
+<p style="color:var(--tm)">Your decks and account data are not copied or separated: the patched and original game share them.</p>
+<div class="acts"><span class="btn" style="outline:2px solid var(--primary);outline-offset:1px">Cancel</span><span class="btn p" style="background:var(--raised);border-color:var(--bs);color:var(--ts)">Apply patch</span></div>
+</div></div></div>
+
+<div><p class="lbl">C. PATCH INSTALLED (matches server)</p>
+<div class="win"><div class="hero">
+<div class="title">PTCGO Revival</div>
+<div class="pill"><span class="dot"></span>Online · 41 ms</div>
+<div class="card ok"><span style="color:var(--primary)">●</span><div>
+<b>Client patch installed (build 5840)</b>
+<div class="t">Play uses the patched client for this server and switches back automatically for other servers.</div>
+<div class="acts"><span class="btn">Restore original</span></div></div></div>
+<div class="info"><div><small>Server</small><span>assets.93013302.xyz</span></div><div><small>Game port</small><span>3478</span></div><div><small>Latency</small><span>41 ms</span></div><div><small>Last checked</small><span>just now</span></div></div>
+</div></div></div>
+
+<div><p class="lbl">D. PATCH CHANGED ON SERVER (never blocks Play)</p>
+<div class="win"><div class="hero">
+<div class="title">PTCGO Revival</div>
+<div class="pill"><span class="dot"></span>Online · 41 ms</div>
+<div class="card warn"><span style="color:var(--warn)">▲</span><div>
+<b>The server changed its client patch</b>
+<div class="t">Build 5840 is installed, but the server now publishes different files (or a newer build, 5851).</div>
+<div class="m">Your installed patch keeps working until you review the new one. Play is not blocked.</div>
+<div class="acts"><span class="btn p">Review new patch…</span><span class="btn">Restore original</span></div></div></div>
+<div class="info"><div><small>Server</small><span>assets.93013302.xyz</span></div><div><small>Game port</small><span>3478</span></div><div><small>Latency</small><span>41 ms</span></div><div><small>Last checked</small><span>just now</span></div></div>
+</div></div></div>
+
+<div><p class="lbl">E. FAILURE (Play still launches; nothing modified)</p>
+<div class="win"><div class="hero">
+<div class="title">PTCGO Revival</div>
+<div class="pill"><span class="dot"></span>Online · 41 ms</div>
+<div class="card bad"><span style="color:var(--off)">✕</span><div>
+<b>Client patch could not be applied</b>
+<div class="t">The patch failed its safety check, so no game files were changed.</div>
+<div class="m">Other cases, same card: "The game is running. Quit it and try again." · "An interrupted change was rolled back." · "Original game files were not saved, so the patch can't be undone here. Reinstall the game to get them."</div>
+<div class="acts"><span class="btn">Try again</span></div></div></div>
+<div class="info"><div><small>Server</small><span>assets.93013302.xyz</span></div><div><small>Game port</small><span>3478</span></div><div><small>Latency</small><span>41 ms</span></div><div><small>Last checked</small><span>just now</span></div></div>
+</div></div></div>
+
+<div><p class="lbl">F. RESTORE CONFIRM (small sheet)</p>
+<div class="win"><div class="hero"><div class="title">PTCGO Revival</div></div><div class="scrim"></div>
+<div class="sheet" style="width:480px">
+<h2>Restore the original game files?</h2>
+<p>The five patched files go back to the originals the launcher saved before patching. This server's profile will no longer work until you apply its patch again.</p>
+<p style="color:var(--tm)">If the game still can't join another server afterwards, open Settings › Mods in the game and choose "reset client update", wait a few minutes, then try again.</p>
+<div class="acts"><span class="btn" style="outline:2px solid var(--primary);outline-offset:1px">Cancel</span><span class="btn p" style="background:var(--raised);border-color:var(--bs);color:var(--ts)">Restore original</span></div>
+</div></div></div>
+
+</div>
+<ul class="notes">
+<li><b>Hierarchy:</b> card title, then the build numbers, then the one primary action (A: Apply; D: Review). Restore is secondary everywhere.</li>
+<li><b>Reuse:</b> existing amber card (A, D), a green-tinted twin with the same shape (C), red twin matching the offline reason box (E), existing sheet style (B, F). No new components, no new tokens (ok tint = primary at 10%, as warn = warnYellow at 10%).</li>
+<li><b>Status not color alone:</b> ▲ warn, ● ok, ✕ failure, each with a title. Every card and button has an accessibility label. Sheets: Cancel is the default (Return), Esc cancels, Tab reaches every control. Text on cards and sheets meets AA.</li>
+<li><b>Copy term:</b> "client patching" (the Revival maintainer's term). B is the launcher warning the maintainer suggested.</li>
+<li><b>Open, from the real-bundle check:</b> whether restoring alone lets the game join other servers. F's "reset client update" line stays only if the owner's hand test shows it matters.</li>
+<li><b>States:</b> A,C,D,E are the card states; busy (downloading, swapping) shows the buttons disabled with "Applying…". Offline server with a bound profile: card C, no network needed.</li>
+</ul>
+</body></html>
