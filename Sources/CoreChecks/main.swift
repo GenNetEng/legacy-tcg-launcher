@@ -512,6 +512,7 @@ runAppInfoChecks()
 runWatermarkLayoutChecks()
 runDocsChecks()
 await runClientVariantChecks()
+runClientPatchCardChecks()
 await runRealBundleChecks()
 
 print("\n\(passes) passed, \(failures) failed")
