@@ -107,7 +107,7 @@ public final class LauncherModel {
     private func recoverClient() {
         guard let bundle, !gameRunning else { return }
         do { try ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { [isGameRunning] in isGameRunning(bundle) }).recoverIfNeeded() }
-        catch { status = Status(text: "An interrupted game client change couldn't be undone. Reinstall the game to get its stock files back.", kind: .error) }
+        catch { status = StatusMessages.clientRecoveryFailed }
         readInstalledBuild()
     }
 

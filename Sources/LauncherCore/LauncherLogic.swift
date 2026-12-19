@@ -103,6 +103,8 @@ public enum StatusMessages {
     public static let idle = Status(text: "Ready. \(hint)", kind: .info)
     public static let gameRunning = Status(text: "Game is running. Quit it to switch profiles.", kind: .info)
 
+    public static let clientRecoveryFailed = Status(text: "An interrupted game client change couldn't be undone. Reinstall the game to get its stock files back.", kind: .error)
+
     public static func launched(_ name: String) -> Status {
         Status(text: "Launched \(name). \(hint)", kind: .info)
     }
@@ -120,8 +122,19 @@ public enum StatusMessages {
             return Status(text: "Profile is invalid: \(describe(e)).", kind: .error)
         case .launchFailed(let detail):
             return Status(text: "Launch failed: \(detail)", kind: .error)
-        case .clientSwapFailed:
-            return Status(text: "Couldn't switch the game client. Nothing was launched.", kind: .error)
+        case .clientSwapFailed(let e):
+            switch e {
+            case .gameRunning: return gameRunning
+            case .io: return Status(text: "Couldn't switch the game client. Nothing was launched.", kind: .error)
+            case .verifyFailed:
+                return Status(text: "The client patch failed its safety check, so no game files were changed. Nothing was launched.", kind: .error)
+            case .missingVariant:
+                return Status(text: "This profile's client patch isn't saved on this Mac. Apply the server patch again. Nothing was launched.", kind: .error)
+            case .originalsUnknown:
+                return Status(text: "The original game files weren't saved, so the client patch can't be undone here. Reinstall the game to get them. Nothing was launched.", kind: .error)
+            case .journalUnreadable:
+                return Status(text: "An interrupted client change couldn't be read. Reinstall the game to get the stock files back. Nothing was launched.", kind: .error)
+            }
         }
     }
 
