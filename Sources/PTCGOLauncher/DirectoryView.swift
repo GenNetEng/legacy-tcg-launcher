@@ -159,7 +159,6 @@ struct DirectoryView: View {
                             SparkAppIcon(size: 64).padding(.bottom, 8)
                             Text("This listing has no servers.").font(.system(size: 15)).foregroundStyle(Color.textStrong)
                             Text("Ask its owner to add some, then refresh.").foregroundStyle(Color.textMuted)
-                            Button("Refresh") { model.listings.refresh() }.buttonStyle(AppButtonStyle(kind: .primary)).padding(.top, 10)
                             Spacer()
                         }
                         .frame(maxWidth: .infinity)
