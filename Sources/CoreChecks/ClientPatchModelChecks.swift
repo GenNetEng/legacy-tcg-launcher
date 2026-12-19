@@ -9,18 +9,18 @@ private final class HangingTransport: ProbeTransport, @unchecked Sendable {
     func tcpConnect(host: String, port: Int, timeout: TimeInterval) async -> Bool { false }
 }
 
-private let host = "assets.example.org"
+let patchTestHost = "assets.example.org"
 private let app = "Pokemon Trading Card Game Online.app/Contents/"
 
-private func zip(dll: String, exe: String) -> Data {
+func patchTestZip(dll: String, exe: String) -> Data {
     let m2h = "N\(app)Resources/Data/Managed/core.dll\nN\(app)MacOS/x\n"
     return makeStoredZip([("PATCHDATA.M2H", Data(m2h.utf8), nil),
                           (app + "Resources/Data/Managed/core.dll", Data(dll.utf8), nil),
                           (app + "MacOS/x", Data(exe.utf8), nil)])
 }
 
-private func routes(_ z: Data, build: Int = 5840) -> [String: FakeProbeTransport.Route] {
-    ["/patch/manifest.json": .reply(status: 200, body: #"{"LatestMacClientVersion":\#(build),"MacClientDownloadLink":"https://\#(host)/patch/5840/mac-repair.zip"}"#),
+func patchTestRoutes(_ z: Data, build: Int = 5840) -> [String: FakeProbeTransport.Route] {
+    ["/patch/manifest.json": .reply(status: 200, body: #"{"LatestMacClientVersion":\#(build),"MacClientDownloadLink":"https://\#(patchTestHost)/patch/5840/mac-repair.zip"}"#),
      "/patch/5840/mac-repair.zip": .rawReply(status: 200, body: z)]
 }
 
@@ -37,7 +37,7 @@ private struct Rig {
                             dropDLL: Bool = false) -> Rig? {
     let dir = tempDir()
     let ps = ProfileStore(directory: dir)
-    guard let p = try? ps.create(name: "Srv", config: CakeConfig(hostname: host, versionURL: "https://\(host)/", assetURL: "https://\(host)/")) else { return nil }
+    guard let p = try? ps.create(name: "Srv", config: CakeConfig(hostname: patchTestHost, versionURL: "https://\(patchTestHost)/", assetURL: "https://\(patchTestHost)/")) else { return nil }
     let bundle = makeFixtureBundle("PM-\(UUID().uuidString.prefix(6)).app", build: "2.95.0.5815")
     if dropDLL { try? FileManager.default.removeItem(at: bundle.root.appendingPathComponent("Contents/Resources/Data/Managed/core.dll")) }
     let m = LauncherModel(directory: dir, opener: FakeOpener(cfgURL: bundle.cfgURL), isGameRunning: { _ in running() },
@@ -50,8 +50,8 @@ private func file(_ b: GameBundle, _ rel: String) -> Data? { try? Data(contentsO
 private func storeEmpty(_ dir: URL) -> Bool { ClientVariantStore(directory: dir.appendingPathComponent("clients")).allRecords().isEmpty }
 
 func runClientPatchModelChecks() async {
-    let zipA = zip(dll: "A-dll", exe: "A-exe")
-    let tA = FakeProbeTransport(routes: routes(zipA))
+    let zipA = patchTestZip(dll: "A-dll", exe: "A-exe")
+    let tA = FakeProbeTransport(routes: patchTestRoutes(zipA))
 
     // ServerStatus carries "patch published" (cheap: manifest only)
     check("manifest link: https link published", ClientVersion.patchLinkPublished(inManifest: Data(#"{"LatestMacClientVersion":5840,"MacClientDownloadLink":"https://a.example/p.zip"}"#.utf8)))
@@ -61,12 +61,12 @@ func runClientPatchModelChecks() async {
     }
     do {
         let t = FakeProbeTransport(routes: ["/health": .reply(status: 200, body: #"{"status":"ok","ready":true}"#),
-                                            "/patch/manifest.json": .reply(status: 200, body: #"{"LatestMacClientVersion":5840,"MacClientDownloadLink":"https://\#(host)/p.zip"}"#)])
-        let s = await ServerProbe(transport: t).probe(versionURL: "https://\(host)/", hostname: host)
+                                            "/patch/manifest.json": .reply(status: 200, body: #"{"LatestMacClientVersion":5840,"MacClientDownloadLink":"https://\#(patchTestHost)/p.zip"}"#)])
+        let s = await ServerProbe(transport: t).probe(versionURL: "https://\(patchTestHost)/", hostname: patchTestHost)
         check("probe: status reports patch published", s.patchPublished && s.serverClientBuild == 5840)
         let t2 = FakeProbeTransport(routes: ["/health": .reply(status: 200, body: #"{"status":"ok","ready":true}"#),
                                              "/patch/manifest.json": .reply(status: 200, body: #"{"LatestMacClientVersion":5840}"#)])
-        let s2 = await ServerProbe(transport: t2).probe(versionURL: "https://\(host)/", hostname: host)
+        let s2 = await ServerProbe(transport: t2).probe(versionURL: "https://\(patchTestHost)/", hostname: patchTestHost)
         check("probe: no link means not published", !s2.patchPublished)
     }
 
@@ -138,7 +138,7 @@ func runClientPatchModelChecks() async {
     // offer fetch failures: error status, no state change
     for (name, rt) in [("network", [String: FakeProbeTransport.Route]()),
                        ("no link", ["/patch/manifest.json": .reply(status: 200, body: #"{"LatestMacClientVersion":5840}"#)]),
-                       ("bad zip", routes(Data("not a zip".utf8)))] {
+                       ("bad zip", patchTestRoutes(Data("not a zip".utf8)))] {
         if let r = await MainActor.run(body: { rig(FakeProbeTransport(routes: rt)) }) {
             await r.model.requestPatchOffer()
             let s = await MainActor.run { (r.model.pendingOffer, r.model.status, r.model.selectedProfile?.clientBinding, r.model.isPatching) }
@@ -155,7 +155,7 @@ func runClientPatchModelChecks() async {
     }
 
     // staleness: only for bound profiles, never blocks Play
-    let tS = FakeProbeTransport(routes: routes(zipA))
+    let tS = FakeProbeTransport(routes: patchTestRoutes(zipA))
     if let r = await MainActor.run(body: { rig(tS) }) {
         await r.model.checkPatchStaleness()
         check("model: unbound profile makes no staleness request", tS.requested.isEmpty)
@@ -165,14 +165,14 @@ func runClientPatchModelChecks() async {
         check("model: unchanged patch is current", cur == .current, "\(String(describing: cur))")
     }
     do {
-        let t = FakeProbeTransport(routes: routes(zipA))
+        let t = FakeProbeTransport(routes: patchTestRoutes(zipA))
         if let r = await MainActor.run(body: { rig(t) }) {
             await r.model.requestPatchOffer(); await r.model.confirmPatch()
-            t.setRoutes(routes(zip(dll: "B-dll", exe: "B-exe")))
+            t.setRoutes(patchTestRoutes(patchTestZip(dll: "B-dll", exe: "B-exe")))
             await r.model.checkPatchStaleness()
             let h = await MainActor.run { (r.model.patchStaleness, r.model.patchCard.state) }
             check("model: changed zip is hashChanged and shows card D", h.0 == .hashChanged && h.1 == .changed(installedBuild: 5840, newBuild: nil), "\(h)")
-            t.setRoutes(routes(zip(dll: "B-dll", exe: "B-exe"), build: 5851))
+            t.setRoutes(patchTestRoutes(patchTestZip(dll: "B-dll", exe: "B-exe"), build: 5851))
             await r.model.checkPatchStaleness()
             let n = await MainActor.run { r.model.patchStaleness }
             check("model: newer build is newBuild", n == .newBuild(5851), "\(String(describing: n))")

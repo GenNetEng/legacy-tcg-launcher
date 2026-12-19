@@ -514,6 +514,7 @@ runDocsChecks()
 await runClientVariantChecks()
 runClientPatchCardChecks()
 await runClientPatchModelChecks()
+await runClientPatchSheetChecks()
 await runRealBundleChecks()
 
 print("\n\(passes) passed, \(failures) failed")
