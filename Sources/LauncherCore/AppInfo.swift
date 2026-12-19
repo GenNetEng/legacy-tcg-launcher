@@ -4,11 +4,13 @@ import Foundation
 public enum AppInfo {
     public static let displayName = "SparkLab's Legacy TCG Launcher"
     public static let builtBy = "Built by SparkLab."
+    /// Credit for the game this launcher serves. Sources: Dire Wolf Digital's own shutdown notice and Wikipedia (checked 2026-12-18).
+    public static let gameCredit = "Pokémon Trading Card Game Online was developed by Dire Wolf Digital and published by The Pokémon Company International."
     public static let disclaimer = "An unofficial, fan-made macOS launcher. Not affiliated with, endorsed by, or sponsored by "
         + "The Pokémon Company International, The Pokémon Company, Nintendo, Creatures Inc., or GAME FREAK. "
         + "You must supply your own copy of the game."
     /// About panel credits (the User guide link is added by the UI).
-    public static let aboutCredits = builtBy + "\n\n" + disclaimer
+    public static let aboutCredits = builtBy + "\n\n" + gameCredit + "\n\n" + disclaimer
 
     public struct Row: Equatable, Sendable { public let title: String; public let text: String }
 

@@ -4,6 +4,8 @@ An unofficial macOS launcher with switchable server profiles for the `cake.cfg` 
 
 ## Disclaimer
 
+Pokémon Trading Card Game Online was developed by Dire Wolf Digital and published by The Pokémon Company International.
+
 This is an unofficial, fan-made launcher for macOS only. It is not affiliated with, endorsed by, or sponsored by The Pokémon Company International, The Pokémon Company, Nintendo, Creatures Inc., or GAME FREAK. Pokémon and Pokémon Trading Card Game Online are trademarks of their respective owners. This project does not include, distribute, or modify the game client other than the server settings in `cake.cfg` of your own installation. You must supply your own copy of the game.
 
 ## Install from a release
