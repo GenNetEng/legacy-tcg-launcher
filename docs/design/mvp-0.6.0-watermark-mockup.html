@@ -1,0 +1,29 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Play hero watermark</title><style>
+body{margin:0;padding:24px 28px;background:#0d1210;color:#c4d1cc;font:14px -apple-system,Helvetica,sans-serif;width:1500px}
+h1{font-size:20px;color:#e4ede8;margin:0 0 4px}p.sub{margin:0 0 16px;color:#8fa39b}
+.row{display:flex;gap:16px}.col{flex:1}.col h2{font-size:14px;color:#e4ede8;margin:0 0 2px}.col p{margin:0 0 8px;color:#8fa39b;font-size:12.5px;min-height:34px}
+.hero{position:relative;height:330px;overflow:hidden;border:1px solid #2a3730;border-radius:8px;background:#0a0e0c;
+ background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:28px 28px}
+.wm{position:absolute;pointer-events:none}
+.c{position:relative;padding:22px}
+h3{margin:0 0 12px;font:600 32px ui-rounded,-apple-system,sans-serif;color:#e4ede8}
+.pill{display:inline-flex;gap:8px;align-items:center;height:26px;padding:0 12px;border-radius:13px;background:rgba(10,14,12,.7);border:1px solid #2a3730;color:#e4ede8;font-weight:600;font-size:13px}
+.dot{width:10px;height:10px;border-radius:50%;background:#5a9e8a}
+.msg{margin-top:14px;font-size:15px;color:#c4d1cc}
+.cards{position:absolute;left:22px;right:22px;bottom:18px;display:flex;gap:8px}
+.card{flex:1;background:#131a16;border:1px solid #2a3730;border-radius:8px;padding:8px 10px}.card small{display:block;font-size:11px;color:rgba(196,209,204,.65)}.card b{color:#e4ede8;font-size:13px}
+.mono{filter:grayscale(1) brightness(1.15)}
+</style></head><body>
+<h1>Play hero watermark: 3 placements</h1>
+<p class="sub">Approximate hero (title, status, info cards). The mark sits behind all content; layout, hit targets and the Play bar are unchanged. Text contrast gets measured on the real render before merge.</p>
+<div class="row" id="r"></div>
+<script>
+const hero=(wm)=>`<div class="hero">${wm}<div class="c"><h3>GLC PTCGO</h3><span class="pill"><span class="dot"></span>Online · 1486 ms</span><div class="msg">Welcome to Gym Leader Challenge!</div></div>
+<div class="cards"><div class="card"><small>Server</small><b>glcptcgo…ckdns.org</b></div><div class="card"><small>Game port</small><b>39389 · open</b></div><div class="card"><small>Latency</small><b>1486 ms</b></div><div class="card"><small>Last checked</small><b>17 s ago</b></div></div></div>`;
+const img='<img src="icon/sparklab-icon.svg"';
+const V=[
+['A · Full art, top right (as in your mockup)','Full-colour icon at 10% opacity, 190 pt, inset from the top-right like the placeholder.',`${img} class="wm" style="right:30px;top:18px;width:190px;opacity:.10">`],
+['B · Steel monochrome, top right (recommended)','Same spot, grayscale at 9%. Copper and teal drop out so nothing competes with Play.',`${img} class="wm mono" style="right:30px;top:18px;width:190px;opacity:.09">`],
+['C · Large, bleeding off the corner','Mono at 7%, 360 pt, cropped by the right and bottom edges. Reads as a design element, not a stamp.',`${img} class="wm mono" style="right:-70px;top:-10px;width:360px;opacity:.07">`]];
+document.getElementById('r').innerHTML=V.map(v=>`<div class="col"><h2>${v[0]}</h2><p>${v[1]}</p>${hero(v[2])}</div>`).join('');
+</script></body></html>
