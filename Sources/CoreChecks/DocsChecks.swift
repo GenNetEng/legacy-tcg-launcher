@@ -48,5 +48,14 @@ func runDocsChecks() {
     check("docs: README keeps the first-run steps (quarantine and App Management)", readme.contains("com.apple.quarantine") && readme.contains("App Management"))
     check("docs: README states what the app is and the requirements", readme.contains("macOS 14") && readme.contains("Apple silicon"))
     check("docs: listing format links back to the user guide", listing.contains("user-guide.md"))
+    // Client patching (0.7.0, #97): the guide says what it is, where files come from, and how to undo it.
+    check("docs: guide has a Client patching section", guide.contains("## Client patching"))
+    check("docs: guide says patch files come from the server operator and are installed over game files",
+          guide.contains("published by the server's operator") && guide.contains("installed over the game's own files"))
+    check("docs: guide says client patching can be restored", guide.contains("Restore original") && guide.contains("byte for byte"))
+    check("docs: guide explains Apply server patch and the consent dialog", guide.contains("Apply server patch") && guide.contains("Cancel is the default"))
+    check("docs: troubleshooting covers \"Error during update\"", guide.contains("Error during update"))
+    check("docs: guide explains the Desktop-folder prompt is not part of the feature", guide.contains("Desktop folder") && guide.contains("not part of client patching"))
+    check("docs: guide never tells the owner to reset the client update in game", !guide.lowercased().contains("reset client update"))
     check("docs: no doc names GenNetEng as an author", !(readme + guide).localizedCaseInsensitiveContains("by GenNetEng"))
 }

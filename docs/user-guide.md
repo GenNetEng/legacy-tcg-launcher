@@ -64,6 +64,18 @@ When a server is **Offline** the Play tab shows a red card with the reason. Chec
 
 When the server's expected client build and your installed build are both known and differ, a yellow **Client version mismatch** card appears ("Server expects build N, you have M"). Play still works; the game may not run.
 
+## Client patching
+
+Some servers run a newer game client than the one you have installed, and the stock game then stops at **Error during update**. If a server publishes a client patch, the yellow **Client version mismatch** card gains an **Apply server patch…** button.
+
+- **What it is.** The patch is a set of game files published by the server's operator, not by the game's publisher. They are installed over the game's own files and run with your account's permissions. Only apply a patch from a server you trust.
+- **Consent.** **Apply server patch…** opens a dialog with the server, the download address, the build, the SHA-256 and the list of files it replaces. Cancel is the default button; nothing is downloaded into the game, stored or changed until you choose **Apply patch**.
+- **After it is installed.** The card turns green ("Client patch installed"). Play uses the patched client for that server and switches the stock files back automatically for other servers.
+- **If the server changes its patch.** The card turns yellow and offers **Review new patch…**. Your installed patch keeps working and Play is never blocked.
+- **Undo.** **Restore original** puts the files the launcher saved before patching back, byte for byte, and the server's profile stops using a patch. If the originals were not saved (the game was already patched when the launcher first saw it), reinstall the game to get stock files.
+- **Your data.** Decks and account data live outside the game and are shared by the patched and original game; nothing is copied or separated.
+- **The game must be closed** to apply or restore a patch.
+
 ## How it works
 
 **Help > How It Works…** opens a short in-app summary of the above.
@@ -79,6 +91,9 @@ The first Play saves your original `cake.cfg` as `cake.cfg.orig` in the same fol
 - **macOS blocks the launcher the first time**: it is ad-hoc signed and not notarized. See the install steps in the [README](../README.md#install-from-a-release).
 - **Play says it could not write cake.cfg**: allow the launcher under System Settings > Privacy & Security > **App Management**, then press Play again.
 - **"invalid" next to the game path**: the chosen app has no `cake.cfg`. Press **Change** and pick the game.
+- **"Error during update" in the game**: the server expects a newer client. If its card offers **Apply server patch…**, see [Client patching](#client-patching). Otherwise ask the server's operator for a client patch.
+- **macOS asks to let the game access your Desktop folder**: this most likely happens because the game app itself sits in Desktop, Documents or Downloads, which macOS protects. It is not part of client patching; keeping the game in Applications should avoid it.
+- **A client patch could not be applied**: the card says why. Quit the game and try again; if it says the original files were not saved or an interrupted change could not be undone, reinstall the game.
 - **Game still running**: quit it first; Play will not switch servers underneath a running game.
 - **A server shows Offline but others work**: check the Server URL and Hostname on the Edit tab.
 - **A listing "Couldn't load"**: the URL must be https, return the file directly (no redirect), and match the [format](listing-format.md).
