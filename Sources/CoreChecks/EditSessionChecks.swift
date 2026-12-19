@@ -46,7 +46,7 @@ private func rig(opener: AppOpening = Noop()) throws -> Rig {
     let prober = FakeProber(), sleeper = FakeSleeper(), clock = FakeClock()
     prober.set(urlA, online); prober.set(urlB, online); prober.set(urlC, online)
     let m = LauncherModel(directory: dir, opener: opener, isGameRunning: { _ in false }, prober: prober,
-                          pollInterval: .seconds(30), sleep: { try await sleeper.sleep($0) }, now: { clock.date })
+                          sleep: { try await sleeper.sleep($0) }, now: { clock.date })
     m.load()
     m.select(a.id)
     return Rig(m: m, a: a.id, b: b.id, dir: dir, prober: prober, sleeper: sleeper, clock: clock)

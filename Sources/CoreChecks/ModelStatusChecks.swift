@@ -108,7 +108,7 @@ private func makeModel(prober: FakeProber, sleeper: FakeSleeper) throws -> (Laun
     let a = try store.create(name: "A", config: cfg(urlA))
     let b = try store.create(name: "B", config: cfg(urlB))
     let m = LauncherModel(directory: dir, opener: NoopOpener(), isGameRunning: { _ in false },
-                          prober: prober, pollInterval: .seconds(30), sleep: { try await sleeper.sleep($0) })
+                          prober: prober, sleep: { try await sleeper.sleep($0) })
     m.load()
     return (m, a.id, b.id)
 }
@@ -144,32 +144,22 @@ func runModelStatusChecks() async {
     } catch { check("status: in-flight setup", false, "\(error)") }
 
     do {
-        // polling: immediate, then every 30 s, only while active
+        // no timer: one probe of every profile the first time the window is active, then only on request
         let prober = FakeProber(), sleeper = FakeSleeper()
         prober.set(urlA, online); prober.set(urlB, starting)
         let (m, _, _) = try await makeModel(prober: prober, sleeper: sleeper)
         try? await Task.sleep(for: .milliseconds(50))
-        check("poll: inactive model makes no probes", prober.calls.isEmpty)
+        check("launch probe: inactive model makes no probes", prober.calls.isEmpty)
         await MainActor.run { m.setActive(true) }
-        let first = await until { prober.calls.count == 2 && sleeper.pending == 1 }
-        check("poll: active probes all profiles at once, then sleeps 30 s",
-              first && sleeper.durations == [.seconds(30)], "calls \(prober.calls) sleeps \(sleeper.durations)")
-        sleeper.releaseAll()
-        let second = await until { prober.calls.count == 4 }
-        check("poll: next interval probes again", second, "calls \(prober.calls.count)")
-        await MainActor.run { m.setActive(false) }
-        let stopped = await until { sleeper.pending == 0 }
-        check("poll: going inactive cancels the sleep", stopped)
-        sleeper.releaseAll()
-        try? await Task.sleep(for: .milliseconds(80))
-        check("poll: no probes after going inactive", prober.calls.count == 4, "calls \(prober.calls.count)")
-        await MainActor.run { m.setActive(true); m.setActive(true) }
-        let once = await until { prober.calls.count >= 6 }
-        try? await Task.sleep(for: .milliseconds(80))
-        check("poll: setActive(true) twice starts one loop", once && prober.calls.count == 6 && sleeper.pending == 1,
-              "calls \(prober.calls.count) pending \(sleeper.pending)")
-        await MainActor.run { m.setActive(false) }
-    } catch { check("poll: setup", false, "\(error)") }
+        let first = await until { prober.calls.count == 2 }
+        check("launch probe: active probes every profile once and sets no timer", first && sleeper.pending == 0 && sleeper.durations.isEmpty,
+              "calls \(prober.calls) sleeps \(sleeper.durations)")
+        await MainActor.run { m.setActive(false); m.setActive(true); m.setActive(true) }
+        try? await Task.sleep(for: .milliseconds(150))
+        check("launch probe: going inactive and active again probes nothing", prober.calls.count == 2, "calls \(prober.calls.count)")
+        await m.manualRefresh()
+        check("launch probe: Refresh probes every profile again", prober.calls.count == 4, "calls \(prober.calls.count)")
+    } catch { check("launch probe: setup", false, "\(error)") }
 
     do {
         // saving a changed URL/host clears status and re-probes at once; other edits do nothing

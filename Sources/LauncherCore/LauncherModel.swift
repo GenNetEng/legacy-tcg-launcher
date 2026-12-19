@@ -37,7 +37,8 @@ public final class LauncherModel {
     private let prober: ServerProbing
     private let clientStore: ClientVariantStore
     private let patchService: ClientPatchService
-    private var pollTask: Task<Void, Never>?
+    /// The one automatic probe of every profile, done the first time the window is active. No timer.
+    private var launchProbeTask: Task<Void, Never>?
     private var probeTasks: [UUID: Task<Void, Never>] = [:]
     private var probeTokens: [UUID: UUID] = [:]
     /// False while the window is inactive; edit-triggered probes wait until it is active again.
@@ -52,7 +53,6 @@ public final class LauncherModel {
     private var suggestable: Set<UUID> = []
     private let sleep: @Sendable (Duration) async throws -> Void
     private let now: @Sendable () -> Date
-    public let pollInterval: Duration
     /// Drafts not yet saved (invalid, or never valid). Persisted on the first valid edit.
     private var unsaved: Set<UUID> = []
 
@@ -62,7 +62,6 @@ public final class LauncherModel {
                 prober: ServerProbing = ServerProbe(transport: NetworkProbeTransport()),
                 listingTransport: ProbeTransport = NetworkProbeTransport(),
                 clientDirectory: URL? = nil,
-                pollInterval: Duration = .seconds(30),
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.now = now
@@ -73,7 +72,6 @@ public final class LauncherModel {
         self.opener = opener
         self.isGameRunning = isGameRunning
         self.prober = prober
-        self.pollInterval = pollInterval
         self.sleep = sleep
         bundleURL = settings.bundleURL
         listingURLs = settings.listingURLs
@@ -308,7 +306,7 @@ public final class LauncherModel {
         }
     }
 
-    /// The Refresh button: does nothing while a refresh (poll or manual) is already in flight.
+    /// The Refresh button: does nothing while a refresh (launch or manual) is already in flight.
     public func manualRefresh() async {
         guard inFlightRefreshes == 0 else { return }
         await refreshStatuses()
@@ -345,23 +343,13 @@ public final class LauncherModel {
         apply(status, to: id, key: key)
     }
 
-    /// Start (window active) or stop (inactive) the poll loop: probe now, then every `pollInterval`.
+    /// Tracks window activity. The first time the window is active, every profile is probed once. There is no
+    /// timer: every probe sends requests that servers log, so later probes are the Refresh button, and
+    /// saving a changed profile (while active). Edit-triggered probes wait while the window is inactive.
     public func setActive(_ active: Bool) {
         isActive = active
-        if active {
-            guard pollTask == nil else { return }
-            pollTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    guard let self else { return }
-                    await self.refreshStatuses()
-                    let sleep = self.sleep, interval = self.pollInterval
-                    do { try await sleep(interval) } catch { return }
-                }
-            }
-        } else {
-            pollTask?.cancel()
-            pollTask = nil
-        }
+        guard active, launchProbeTask == nil else { return }
+        launchProbeTask = Task { [weak self] in await self?.refreshStatuses() }
     }
 
     /// Waits for probes started by saving a profile (for tests).
@@ -375,7 +363,7 @@ public final class LauncherModel {
     private func startProbe(_ id: UUID) {
         probeTasks[id]?.cancel()
         probeTokens[id] = nil
-        // Inactive window: the poll probes this profile when the window becomes active again.
+        // Inactive window: no probe now; Refresh probes it.
         guard isActive else { probeTasks[id] = nil; return }
         let token = UUID()
         probeTokens[id] = token
