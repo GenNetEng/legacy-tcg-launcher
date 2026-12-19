@@ -69,4 +69,51 @@ func runClientVariantChecks() async {
         check("zip: deflate entry reads back", (try? z.read(z.entries[0])) == big)
     } else { check("zip: deflate fixture built", false, "/usr/bin/zip unavailable?") }
     try? FileManager.default.removeItem(at: tmp)
+    // MARK: Task 2 ClientPatch
+    let app = "Pokemon Trading Card Game Online.app/Contents/"
+    let dll = Data("dll".utf8), exe = Data("exe".utf8)
+    func patchZip(m2h: String?, extra: [(String, Data)] = [], skip: String? = nil) -> Data {
+        var files: [(name: String, data: Data, mode: UInt32?)] = []
+        if let m2h { files.append(("PATCHDATA.M2H", Data(m2h.utf8), nil)) }
+        for (n, d) in [(app + "Resources/Data/Managed/core.dll", dll), (app + "MacOS/Pokemon Trading Card Game Online", exe)] + extra where n != skip {
+            files.append((n, d, nil))
+        }
+        return makeStoredZip(files)
+    }
+    let goodM2H = "N\(app)Resources/Data/Managed/core.dll\nN\(app)MacOS/Pokemon Trading Card Game Online\n"
+    if let v = try? ClientPatch.verify(zip: patchZip(m2h: goodM2H)) {
+        check("patch: two files", v.files.count == 2)
+        check("patch: paths relative to Contents", Set(v.files.map(\.path)) == ["Resources/Data/Managed/core.dll", "MacOS/Pokemon Trading Card Game Online"])
+        check("patch: MacOS file mode 755, others 644", v.files.first { $0.path.hasPrefix("MacOS/") }?.mode == 0o755 && v.files.first { $0.path.hasPrefix("Resources/") }?.mode == 0o644)
+        check("patch: sha256 is 64 hex chars", v.zipSHA256.count == 64 && v.zipSHA256.allSatisfy { $0.isHexDigit })
+    } else { check("patch: valid zip verifies", false) }
+    func expectPatchError(_ name: String, _ zip: Data, _ expected: PatchError) {
+        do { _ = try ClientPatch.verify(zip: zip); check(name, false, "no error") }
+        catch let e as PatchError { check(name, e == expected, "got \(e)") } catch { check(name, false, "wrong error type") }
+    }
+    expectPatchError("patch: not a zip", Data("nope".utf8), .badArchive)
+    expectPatchError("patch: missing PATCHDATA", patchZip(m2h: nil), .missingPatchData)
+    expectPatchError("patch: bad op letter", patchZip(m2h: "D\(app)MacOS/x\n"), .badPatchData)
+    expectPatchError("patch: zip entry not listed", patchZip(m2h: goodM2H, extra: [(app + "Resources/Data/Managed/extra.dll", dll)]), .unlistedEntry(app + "Resources/Data/Managed/extra.dll"))
+    expectPatchError("patch: listed entry missing", patchZip(m2h: goodM2H, skip: app + "MacOS/Pokemon Trading Card Game Online"), .missingEntry(app + "MacOS/Pokemon Trading Card Game Online"))
+    for (name, bad) in [("dotdot", app + "../../evil"), ("absolute", "/etc/evil"), ("backslash", app + "a\\b"), ("dot component", app + "./x"), ("no Contents", "Foo.app/Resources/x"), ("not .app root", "Foo/Contents/x")] {
+        expectPatchError("patch: unsafe path \(name)", patchZip(m2h: goodM2H + "N\(bad)\n", extra: [(bad, dll)]), .unsafePath(bad))
+    }
+    for bad in [app + "Resources/cake.cfg", app + "Resources/cake.cfg.orig", app + "Resources/.sparklab-client"] {
+        expectPatchError("patch: forbidden \(bad.split(separator: "/").last!)", patchZip(m2h: goodM2H + "N\(bad)\n", extra: [(bad, dll)]), .forbiddenPath(bad))
+    }
+    let sym = makeStoredZip([("PATCHDATA.M2H", Data("N\(app)MacOS/link\n".utf8), nil), (app + "MacOS/link", Data("/etc/passwd".utf8), 0o120755)])
+    expectPatchError("patch: symlink entry rejected", sym, .symlinkEntry(app + "MacOS/link"))
+    // review amendments: case-insensitive forbidden names, case-fold duplicates, allowed roots, long names, CRLF
+    for bad in [app + "Resources/CAKE.CFG", app + "Resources/Cake.Cfg.Orig", app + "Resources/.SPARKLAB-client"] {
+        expectPatchError("patch: forbidden (case) \(bad.split(separator: "/").last!)", patchZip(m2h: goodM2H + "N\(bad)\n", extra: [(bad, dll)]), .forbiddenPath(bad))
+    }
+    let upper = app + "MacOS/POKEMON TRADING CARD GAME ONLINE"
+    expectPatchError("patch: case-folded duplicate", patchZip(m2h: goodM2H + "N\(upper)\n", extra: [(upper, exe)]), .duplicatePath(upper))
+    let outside = app + "Resources/Other/file.bin"
+    expectPatchError("patch: path outside allowed roots", patchZip(m2h: goodM2H + "N\(outside)\n", extra: [(outside, dll)]), .unsafePath(outside))
+    let longName = app + "MacOS/" + String(repeating: "a", count: 1000)
+    do { _ = try ClientPatch.verify(zip: patchZip(m2h: goodM2H, extra: [(longName, dll)])); check("patch: error names clipped", false) }
+    catch let PatchError.unlistedEntry(n) { check("patch: error names clipped", n.count <= 256) } catch { check("patch: error names clipped", false) }
+    expectPatchError("patch: CRLF in PATCHDATA rejected", patchZip(m2h: goodM2H.replacingOccurrences(of: "\n", with: "\r\n")), .badPatchData)
 }
