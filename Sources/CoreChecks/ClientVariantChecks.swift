@@ -156,4 +156,92 @@ func runClientVariantChecks() async {
     _ = await expectFetch("fetch: zip body {} invalid", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .rawReply(status: 200, body: Data("{}".utf8))], .invalid(.badArchive))
     _ = await expectFetch("fetch: redirect to other host rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .reply(status: 200, body: "x", finalURL: URL(string: "https://evil.example.net/z.zip")!)], .hostMismatch)
     _ = await expectFetch("fetch: redirect to other port rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .reply(status: 200, body: "x", finalURL: URL(string: "https://assets.example.org:8443/z.zip")!)], .hostMismatch)
+
+    // MARK: Task 4 store and marker
+    do {
+        let (r, _) = await fetch(["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .rawReply(status: 200, body: goodZip)])
+        if case .success(let offer) = r {
+            let sha = offer.patch.zipSHA256
+            let storeDir = tempDir()
+            let store = ClientVariantStore(directory: storeDir)
+            let rec = try? store.save(offer, serverHost: "assets.example.org")
+            check("store: save returns record", rec?.build == 5840 && rec?.zipSHA256 == sha && rec?.files.count == 2 && rec?.serverHost == "assets.example.org")
+            check("store: record reloads equal", store.record(sha256: sha) == rec)
+            check("store: allRecords lists it", store.allRecords() == [rec].compactMap { $0 })
+            check("store: patch files byte-identical", (try? store.patchFiles(sha256: sha)) == offer.patch.files)
+            check("store: dir mode 0700", mode(storeDir) == 0o700, "\(String(describing: mode(storeDir)))")
+            check("store: zip file mode 0600", mode(storeDir.appendingPathComponent("\(sha)/patch.zip")) == 0o600)
+            check("store: second save keeps the first record", (try? store.save(offer, serverHost: "other.example.org")) == rec)
+            check("store: non-hex hash gives no record", store.record(sha256: "../x") == nil)
+            check("store: upper-case hash refused", store.record(sha256: sha.uppercased()) == nil)
+            do { _ = try store.patchFiles(sha256: "../x"); check("store: non-hex hash refused", false) } catch { check("store: non-hex hash refused", true) }
+            try? Data("tampered".utf8).write(to: storeDir.appendingPathComponent("\(sha)/patch.zip"))
+            do { _ = try store.patchFiles(sha256: sha); check("store: altered zip fails patchFiles", false) } catch { check("store: altered zip fails patchFiles", true) }
+        } else { check("store: fixture offer", false, "\(r)") }
+    }
+    do {
+        let a = makeFixtureBundle("A.app", build: "2.95.0.5815")
+        let b = makeFixtureBundle("B.app", build: "2.95.0.5815")
+        let store = ClientVariantStore(directory: tempDir())
+        let paths = ["Resources/Data/Managed/core.dll", "MacOS/x"]
+        try? store.saveOriginals(from: a, paths: paths)
+        let first = try? store.originals(for: a)
+        check("originals: captured with bytes and modes", (first ?? nil)?.count == 2
+              && (first ?? nil)?.first { $0.path == "MacOS/x" }?.mode == 0o755
+              && (first ?? nil)?.first { $0.path.hasSuffix("core.dll") }?.data == Data("stock-dll".utf8))
+        try? Data("changed".utf8).write(to: a.root.appendingPathComponent("Contents/Resources/Data/Managed/core.dll"))
+        try? store.saveOriginals(from: a, paths: paths)
+        check("originals: first copy kept", ((try? store.originals(for: a)) ?? nil)?.first { $0.path.hasSuffix("core.dll") }?.data == Data("stock-dll".utf8))
+        check("originals: other bundle gets none", ((try? store.originals(for: b)) ?? nil) == nil)
+        check("originals: unknown bundle id differs per path", store.bundleID(a) != store.bundleID(b))
+        let idBefore = store.bundleID(a)
+        let c = makeFixtureBundle("A.app", build: "2.95.0.5840", reuse: a.root.deletingLastPathComponent())
+        check("originals: same path, other build, other id", idBefore != store.bundleID(c))
+        for bad in ["../../evil", "Resources/cake.cfg", "Resources/Other/x.bin", "/etc/passwd"] {
+            do { try store.saveOriginals(from: a, paths: [bad]); check("originals: refuses \(bad)", false) } catch { check("originals: refuses \(bad)", true) }
+        }
+        do { try store.saveOriginals(from: a, paths: ["MacOS/missing"]); check("originals: refuses missing file", false) } catch { check("originals: refuses missing file", true) }
+    }
+    do {
+        let a = makeFixtureBundle("M.app", build: "2.95.0.5815")
+        check("marker: none before write", ClientMarker.read(a) == nil)
+        check("installedBuild: plist build without marker", ClientVersion.installedBuild(bundle: a.root) == 5815)
+        let m = ClientMarker(build: 5840, zipSHA256: String(repeating: "a", count: 64))
+        try? ClientMarker.write(m, to: a)
+        check("marker: round trips", ClientMarker.read(a) == m)
+        check("installedBuild: marker wins", ClientVersion.installedBuild(bundle: a.root) == 5840)
+        let markerURL = a.root.appendingPathComponent("Contents/Resources/.sparklab-client")
+        try? Data("garbage{".utf8).write(to: markerURL)
+        check("marker: garbage reads as nil", ClientMarker.read(a) == nil)
+        check("installedBuild: corrupt marker falls back", ClientVersion.installedBuild(bundle: a.root) == 5815)
+        try? Data(#"{"build":99999999999,"zipSHA256":"x"}"#.utf8).write(to: markerURL)
+        check("marker: build clamped", ClientMarker.read(a)?.build == 1_000_000_000)
+        try? Data(#"{"build":-4,"zipSHA256":"x"}"#.utf8).write(to: markerURL)
+        check("marker: negative build clamped", ClientMarker.read(a)?.build == 1)
+        try? Data(repeating: 0x20, count: 5000).write(to: markerURL)
+        check("marker: oversize file refused", ClientMarker.read(a) == nil)
+        try? FileManager.default.removeItem(at: markerURL)
+        try? FileManager.default.createSymbolicLink(at: markerURL, withDestinationURL: a.root.appendingPathComponent("Contents/Info.plist"))
+        check("marker: symlink refused", ClientMarker.read(a) == nil)
+        try? FileManager.default.removeItem(at: markerURL)
+        try? ClientMarker.write(m, to: a)
+        try? ClientMarker.remove(from: a)
+        check("marker: remove deletes it", ClientMarker.read(a) == nil)
+        check("marker: remove when absent is fine", (try? ClientMarker.remove(from: a)) != nil)
+    }
+}
+
+/// Throwaway game bundle: cake.cfg, MacOS/x (755), Info.plist with the given CFBundleVersion, one managed dll.
+func makeFixtureBundle(_ name: String, build: String, reuse: URL? = nil) -> GameBundle {
+    let parent = reuse ?? FileManager.default.temporaryDirectory.appendingPathComponent("cv-bundle-\(UUID().uuidString)")
+    let root = parent.appendingPathComponent(name)
+    let fm = FileManager.default
+    for d in ["Contents/Resources/Data/Managed", "Contents/MacOS"] { try? fm.createDirectory(at: root.appendingPathComponent(d), withIntermediateDirectories: true) }
+    try? Data("hostname=127.0.0.1\n".utf8).write(to: root.appendingPathComponent("Contents/Resources/cake.cfg"))
+    try? Data("stock-exe".utf8).write(to: root.appendingPathComponent("Contents/MacOS/x"))
+    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.appendingPathComponent("Contents/MacOS/x").path)
+    try? Data("stock-dll".utf8).write(to: root.appendingPathComponent("Contents/Resources/Data/Managed/core.dll"))
+    let plist = try! PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": build], format: .xml, options: 0)
+    try? plist.write(to: root.appendingPathComponent("Contents/Info.plist"))
+    return try! BundleLocator.validate(root)
 }

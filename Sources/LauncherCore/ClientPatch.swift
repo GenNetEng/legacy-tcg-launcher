@@ -10,6 +10,8 @@ public struct PatchFile: Equatable, Sendable {
 public struct VerifiedPatch: Equatable, Sendable {
     public let zipSHA256: String
     public let files: [PatchFile]
+    /// The verified archive bytes, kept so the variant store can persist exactly what was approved.
+    public let zipData: Data
 }
 
 public enum PatchError: Error, Equatable, Sendable {
@@ -44,7 +46,7 @@ public enum ClientPatch {
             files.append(PatchFile(path: rel, data: data))
         }
         let sha = SHA256.hash(data: zip).map { String(format: "%02x", $0) }.joined()
-        return VerifiedPatch(zipSHA256: sha, files: files)
+        return VerifiedPatch(zipSHA256: sha, files: files, zipData: zip)
     }
 
     /// Lines of `N<path>`; `N` means replace. Any other op, an empty file or an empty path is rejected.
