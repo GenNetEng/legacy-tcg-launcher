@@ -23,7 +23,7 @@ private func rig() throws -> Rig {
     let prober = FakeProber(), sleeper = FakeSleeper()
     prober.set(urlA, ServerStatus(state: .online, latencyMs: 5)); prober.set(urlNew, ServerStatus(state: .online, latencyMs: 5))
     let m = LauncherModel(directory: dir, opener: FollowUpNoopOpener(), isGameRunning: { _ in false }, prober: prober,
-                          pollInterval: .seconds(30), sleep: { try await sleeper.sleep($0) })
+                          sleep: { try await sleeper.sleep($0) })
     m.load(); m.select(a.id)
     return Rig(m: m, a: a.id, prober: prober, sleeper: sleeper)
 }
