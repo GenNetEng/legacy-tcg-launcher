@@ -74,6 +74,7 @@ struct DirectoryView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
+            SidebarBrand()
             ModeSwitch(mode: mode, select: switchMode)
             Text("LISTINGS").font(.system(size: 11)).tracking(0.9).foregroundStyle(Color.textMuted)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 6)
@@ -153,7 +154,15 @@ struct DirectoryView: View {
                     }
                 case .loaded(let listing):
                     if listing.servers.isEmpty {
-                        Text("This listing has no servers.").foregroundStyle(Color.textMuted).padding(24)
+                        VStack(spacing: 6) {
+                            Spacer()
+                            SparkAppIcon(size: 64).padding(.bottom, 8)
+                            Text("This listing has no servers.").font(.system(size: 15)).foregroundStyle(Color.textStrong)
+                            Text("Ask its owner to add some, then refresh.").foregroundStyle(Color.textMuted)
+                            Button("Refresh") { model.listings.refresh() }.buttonStyle(AppButtonStyle(kind: .primary)).padding(.top, 10)
+                            Spacer()
+                        }
+                        .frame(maxWidth: .infinity)
                     } else {
                         ScrollView { VStack(spacing: 0) { ForEach(listing.servers) { serverRow($0) } } }
                     }
@@ -184,6 +193,7 @@ struct DirectoryView: View {
     private var emptyState: some View {
         VStack(spacing: 6) {
             Spacer()
+            SparkAppIcon(size: 84).padding(.bottom, 8)
             Text(model.listingURLs.isEmpty ? "No listing selected" : "Select a listing").font(.system(size: 15)).foregroundStyle(Color.textStrong)
             Text(model.listingURLs.isEmpty
                  ? "A listing is a file someone hosts that names a set of servers.\nAdd one with a URL to see its servers here."
