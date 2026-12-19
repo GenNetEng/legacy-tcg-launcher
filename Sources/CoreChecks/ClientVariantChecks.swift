@@ -116,4 +116,44 @@ func runClientVariantChecks() async {
     do { _ = try ClientPatch.verify(zip: patchZip(m2h: goodM2H, extra: [(longName, dll)])); check("patch: error names clipped", false) }
     catch let PatchError.unlistedEntry(n) { check("patch: error names clipped", n.count <= 256) } catch { check("patch: error names clipped", false) }
     expectPatchError("patch: CRLF in PATCHDATA rejected", patchZip(m2h: goodM2H.replacingOccurrences(of: "\n", with: "\r\n")), .badPatchData)
+
+    // MARK: Task 3 PatchFetcher
+    let goodZip = patchZip(m2h: goodM2H)
+    func manifest(_ link: String?, build: Int = 5840) -> String {
+        link.map { #"{"LatestMacClientVersion":\#(build),"MacClientDownloadLink":"\#($0)"}"# } ?? #"{"LatestMacClientVersion":\#(build)}"#
+    }
+    let zipURL = "https://assets.example.org/patch/5840/mac-repair.zip"
+    func fetch(_ routes: [String: FakeProbeTransport.Route], versionURL: String = "https://assets.example.org/") async -> (Result<PatchOffer, PatchFetchError>, FakeProbeTransport) {
+        let t = FakeProbeTransport(routes: routes)
+        do { return (.success(try await PatchFetcher(transport: t).offer(versionURL: versionURL)), t) }
+        catch let e as PatchFetchError { return (.failure(e), t) }
+        catch { return (.failure(.network), t) }
+    }
+    func expectFetch(_ name: String, _ routes: [String: FakeProbeTransport.Route], _ expected: PatchFetchError, versionURL: String = "https://assets.example.org/") async -> FakeProbeTransport {
+        let (r, t) = await fetch(routes, versionURL: versionURL)
+        if case .failure(let e) = r { check(name, e == expected, "got \(e)") } else { check(name, false, "no error") }
+        return t
+    }
+    do {
+        let (r, t) = await fetch(["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .rawReply(status: 200, body: goodZip)])
+        if case .success(let o) = r {
+            check("fetch: offer build", o.build == 5840)
+            check("fetch: offer files", o.patch.files.count == 2)
+            check("fetch: only manifest then zip requested", t.requested.map(\.absoluteString) == ["https://assets.example.org/patch/manifest.json", zipURL], "\(t.requested)")
+        } else { check("fetch: good manifest yields offer", false, "\(r)") }
+    }
+    _ = await expectFetch("fetch: http link rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest("http://assets.example.org/patch/5840/mac-repair.zip"))], .insecureURL)
+    do {
+        let t = await expectFetch("fetch: other host rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest("https://evil.example.net/patch/5840/mac-repair.zip"))], .hostMismatch)
+        check("fetch: other host never requested", t.requested.count == 1)
+    }
+    _ = await expectFetch("fetch: userinfo rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest("https://user@assets.example.org/patch/5840/mac-repair.zip"))], .insecureURL)
+    _ = await expectFetch("fetch: other port rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest("https://assets.example.org:8443/patch/5840/mac-repair.zip"))], .hostMismatch)
+    _ = await expectFetch("fetch: no link", ["/patch/manifest.json": .reply(status: 200, body: manifest(nil))], .noPatchLink)
+    _ = await expectFetch("fetch: manifest 404", ["/patch/manifest.json": .reply(status: 404, body: "")], .noManifest)
+    _ = await expectFetch("fetch: zip 404", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .rawReply(status: 404, body: Data())], .badStatus(404))
+    _ = await expectFetch("fetch: zip too large", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .rawReply(status: 200, body: Data(count: (50 << 20) + 1))], .tooLarge)
+    _ = await expectFetch("fetch: zip body {} invalid", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .rawReply(status: 200, body: Data("{}".utf8))], .invalid(.badArchive))
+    _ = await expectFetch("fetch: redirect to other host rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .reply(status: 200, body: "x", finalURL: URL(string: "https://evil.example.net/z.zip")!)], .hostMismatch)
+    _ = await expectFetch("fetch: redirect to other port rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .reply(status: 200, body: "x", finalURL: URL(string: "https://assets.example.org:8443/z.zip")!)], .hostMismatch)
 }

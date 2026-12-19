@@ -1,0 +1,40 @@
+import Foundation
+
+public struct PatchOffer: Equatable, Sendable {
+    public let build: Int
+    public let sourceURL: URL
+    public let patch: VerifiedPatch
+}
+
+public enum PatchFetchError: Error, Equatable, Sendable {
+    case noManifest, noPatchLink, insecureURL, hostMismatch, network, badStatus(Int), tooLarge, invalid(PatchError)
+}
+
+public struct PatchFetcher: Sendable {
+    public static let maxZipBytes = 50 << 20
+    private let transport: ProbeTransport
+    public init(transport: ProbeTransport) { self.transport = transport }
+
+    public func offer(versionURL: String) async throws -> PatchOffer {
+        guard let base = ServerProbe.allowedBase(versionURL), base.scheme == "https", let host = base.host?.lowercased() else {
+            throw PatchFetchError.insecureURL
+        }
+        let manifestURL = base.appendingPathComponent("patch/manifest.json")
+        let m: ProbeHTTPResponse
+        do { m = try await transport.get(manifestURL, timeout: 8, maxBytes: 64 << 10) } catch { throw PatchFetchError.noManifest }
+        guard m.statusCode == 200, let build = ClientVersion.serverBuild(fromManifest: m.body) else { throw PatchFetchError.noManifest }
+        guard let obj = (try? JSONSerialization.jsonObject(with: m.body)) as? [String: Any],
+              let link = obj["MacClientDownloadLink"] as? String, let url = URL(string: link) else { throw PatchFetchError.noPatchLink }
+        guard url.scheme?.lowercased() == "https" else { throw PatchFetchError.insecureURL }
+        guard url.user == nil, url.password == nil else { throw PatchFetchError.insecureURL }
+        guard url.host?.lowercased() == host, (url.port ?? 443) == (base.port ?? 443) else { throw PatchFetchError.hostMismatch }
+        let z: ProbeHTTPResponse
+        do { z = try await transport.get(url, timeout: 30, maxBytes: Self.maxZipBytes + 1) } catch { throw PatchFetchError.network }
+        guard z.finalURL.scheme?.lowercased() == "https", z.finalURL.host?.lowercased() == host,
+              (z.finalURL.port ?? 443) == (base.port ?? 443), z.finalURL.user == nil else { throw PatchFetchError.hostMismatch }
+        guard z.statusCode == 200 else { throw PatchFetchError.badStatus(z.statusCode) }
+        guard z.body.count <= Self.maxZipBytes else { throw PatchFetchError.tooLarge }
+        do { return PatchOffer(build: build, sourceURL: url, patch: try ClientPatch.verify(zip: z.body)) }
+        catch let e as PatchError { throw PatchFetchError.invalid(e) }
+    }
+}
