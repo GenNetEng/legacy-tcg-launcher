@@ -1,0 +1,320 @@
+import Foundation
+import Darwin
+
+public enum ClientSwapError: Error, Equatable, Sendable {
+    case gameRunning, missingVariant, originalsUnknown, journalUnreadable, io, verifyFailed
+}
+
+/// Swaps a few files inside the game bundle for an approved server patch, or back to stock.
+///
+/// Every swap stages the new files next to their targets, writes a journal, renames each target into an
+/// undo folder and the staged file into place, verifies, writes the marker, and deletes the journal (the
+/// commit point). A crash before the commit is rolled back by `recoverIfNeeded()`.
+public struct ClientSwapper: Sendable {
+    public let bundle: GameBundle
+    public let store: ClientVariantStore
+    private let isGameRunning: @Sendable () -> Bool
+
+    /// Test seams: throw after N file swaps and roll back (`faultAfterRenames`), or throw without rolling
+    /// back to simulate a crash (`abandonAfterRenames`, `abandonAfterMarker`).
+    public var faultAfterRenames: Int?
+    public var abandonAfterRenames: Int?
+    public var abandonAfterMarker = false
+
+    public init(bundle: GameBundle, store: ClientVariantStore, isGameRunning: (@Sendable () -> Bool)? = nil) {
+        self.bundle = bundle
+        self.store = store
+        self.isGameRunning = isGameRunning ?? { BundleLocator.isRunning(bundle) }
+    }
+
+    // MARK: public operations
+
+    /// Capture stock files if needed (D2), swap the variant's files in, write the marker.
+    public func install(sha256 sha: String) throws {
+        guard !isGameRunning() else { throw ClientSwapError.gameRunning }
+        try recoverIfNeeded()
+        guard store.record(sha256: sha) != nil else { throw ClientSwapError.missingVariant }
+        let files: [PatchFile]
+        do { files = try store.patchFiles(sha256: sha) }
+        catch VariantStoreError.notFound { throw ClientSwapError.missingVariant }
+        catch VariantStoreError.mismatch { throw ClientSwapError.verifyFailed }
+        catch { throw ClientSwapError.io }
+        let oldMarker = ClientMarker.read(bundle)
+        if oldMarker?.zipSHA256 == sha { return }
+        let newMarker = ClientMarker(build: store.record(sha256: sha)?.build ?? 1, zipSHA256: sha)
+        let newPaths = files.map(\.path)
+
+        let originals: [OriginalFile]?
+        do { originals = try store.originals(for: bundle) } catch { throw ClientSwapError.io }
+
+        var entries = files.map { SwapEntry(path: $0.path, data: $0.data, mode: $0.mode) }
+        if oldMarker == nil {
+            if originals == nil, let held = heldVariant(preferring: sha) {
+                // D2: the bundle already holds a stored variant and has no marker. Never capture patched files as stock.
+                if held == sha { try writeMarkerOnly(newMarker); return }
+            } else {
+                try capture(newPaths)
+            }
+        } else if let originals {
+            let old = ClientMarker.read(bundle).flatMap { store.record(sha256: $0.zipSHA256) }
+            var toCapture = newPaths
+            if let old { toCapture.removeAll { p in old.files.contains { $0.path == p } } }
+            else {
+                toCapture.removeAll { p in originals.contains { $0.path == p } }
+                if !toCapture.isEmpty { throw ClientSwapError.originalsUnknown }
+            }
+            try capture(toCapture)
+            // Paths the previous variant changed and the new one does not go back to stock.
+            for o in originals where !newPaths.contains(o.path) { entries.append(SwapEntry(path: o.path, data: o.data, mode: o.mode)) }
+        } else if let oldMarker {
+            // Marker but no stock copies (adopted bundle, moved game, edited marker): only files the marker's variant
+            // already replaced may be overwritten; anything else would lose its stock bytes for good.
+            guard let old = store.record(sha256: oldMarker.zipSHA256),
+                  newPaths.allSatisfy({ p in old.files.contains { $0.path == p } }) else { throw ClientSwapError.originalsUnknown }
+        }
+        try perform(entries, marker: newMarker)
+    }
+
+    /// Put the stock files back and remove the marker. No marker means nothing to do.
+    public func restoreOriginal() throws {
+        guard !isGameRunning() else { throw ClientSwapError.gameRunning }
+        try recoverIfNeeded()
+        guard ClientMarker.read(bundle) != nil else { return }
+        let originals: [OriginalFile]?
+        do { originals = try store.originals(for: bundle) } catch { throw ClientSwapError.io }
+        guard let originals else { throw ClientSwapError.originalsUnknown }
+        try perform(originals.map { SwapEntry(path: $0.path, data: $0.data, mode: $0.mode) }, marker: nil)
+    }
+
+    /// Roll back an interrupted swap and sweep leftovers. Throws `.journalUnreadable` for a journal it cannot trust.
+    public func recoverIfNeeded() throws {
+        let contents = contentsURL
+        let journalURL = contents.appendingPathComponent(Self.journalName)
+        var st = stat()
+        if lstat(journalURL.path, &st) == 0 {
+            guard !isGameRunning() else { throw ClientSwapError.gameRunning }
+            guard let data = readRegularFile(journalURL, maxBytes: 1 << 20),
+                  let journal = try? JSONDecoder().decode(Journal.self, from: data), journal.isValid
+            else { throw ClientSwapError.journalUnreadable }
+            let fd = try openContents()
+            defer { close(fd) }
+            try rollback(journal, fd: fd)
+        } else if errno != ENOENT {
+            throw ClientSwapError.journalUnreadable
+        }
+        sweep()
+    }
+
+    // MARK: internals
+
+    static let journalName = ".sparklab-journal.json"
+    private var contentsURL: URL { bundle.root.appendingPathComponent("Contents") }
+
+    private struct SwapEntry { let path: String; let data: Data; let mode: UInt16 }
+
+    private struct Journal: Codable {
+        struct Entry: Codable { let path: String; let stage: String; let undo: String }
+        var previousMarker: ClientMarker?
+        var stageDir: String
+        var undoDir: String
+        var entries: [Entry]
+
+        static func isDirName(_ s: String, prefix: String) -> Bool {
+            s.hasPrefix(prefix) && UUID(uuidString: String(s.dropFirst(prefix.count))) != nil
+        }
+        static func isSlot(_ s: String, dir: String) -> Bool {
+            guard s.hasPrefix(dir + "/") else { return false }
+            let tail = s.dropFirst(dir.count + 1)
+            return !tail.isEmpty && tail.count <= 6 && tail.allSatisfy(\.isASCII) && tail.allSatisfy(\.isNumber)
+        }
+        var isValid: Bool {
+            guard Self.isDirName(stageDir, prefix: ".sparklab-stage-"), Self.isDirName(undoDir, prefix: ".sparklab-undo-") else { return false }
+            return entries.allSatisfy { e in
+                Self.isSlot(e.stage, dir: stageDir) && Self.isSlot(e.undo, dir: undoDir)
+                    && (try? ClientPatch.relativePath("X.app/Contents/" + e.path)) == e.path
+            }
+        }
+    }
+
+    private struct AbandonSignal: Error {}
+
+    private func openContents() throws -> Int32 {
+        let fd = open(contentsURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw ClientSwapError.io }
+        return fd
+    }
+
+    private func realPath(_ path: String) -> String? {
+        guard let r = realpath(path, nil) else { return nil }
+        defer { free(r) }
+        return String(cString: r)
+    }
+
+    /// The target's parent must resolve inside the bundle; when `requireFile` the target must be a regular file, not a link.
+    private func checkTarget(_ fd: Int32, _ path: String, requireFile: Bool) throws {
+        guard (try? ClientPatch.relativePath("X.app/Contents/" + path)) == path else { throw ClientSwapError.io }
+        let parent = contentsURL.appendingPathComponent(path).deletingLastPathComponent().path
+        guard let rootReal = realPath(bundle.root.path), let parentReal = realPath(parent),
+              parentReal.hasPrefix(rootReal + "/Contents/") else { throw ClientSwapError.io }
+        if requireFile {
+            var st = stat()
+            guard fstatat(fd, path, &st, AT_SYMLINK_NOFOLLOW) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw ClientSwapError.io }
+        }
+    }
+
+    private func writeFile(_ fd: Int32, _ rel: String, _ data: Data, mode: UInt16) throws {
+        let f = openat(fd, rel, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard f >= 0 else { throw ClientSwapError.io }
+        var ok = fchmod(f, mode_t(mode)) == 0
+        if ok {
+            ok = data.withUnsafeBytes { buf in
+                var off = 0
+                while off < buf.count {
+                    let n = write(f, buf.baseAddress! + off, buf.count - off)
+                    if n < 0 && errno == EINTR { continue }
+                    if n <= 0 { return false }
+                    off += n
+                }
+                return true
+            }
+        }
+        ok = ok && fsync(f) == 0
+        ok = (close(f) == 0) && ok
+        guard ok else { unlinkat(fd, rel, 0); throw ClientSwapError.io }
+    }
+
+    private func move(_ fd: Int32, _ from: String, _ to: String) throws {
+        guard renameat(fd, from, fd, to) == 0 else { throw ClientSwapError.io }
+    }
+
+    private func capture(_ paths: [String]) throws {
+        guard !paths.isEmpty else { return }
+        do { try store.saveOriginals(from: bundle, paths: paths) } catch { throw ClientSwapError.io }
+    }
+
+    private func writeMarkerOnly(_ marker: ClientMarker) throws {
+        do { try ClientMarker.write(marker, to: bundle) } catch { throw ClientSwapError.io }
+    }
+
+    /// A stored variant whose every file is byte-identical to the bundle's (target preferred).
+    private func heldVariant(preferring sha: String) -> String? {
+        func matches(_ r: VariantRecord) -> Bool {
+            !r.files.isEmpty && r.files.allSatisfy { f in
+                guard (try? ClientPatch.relativePath("X.app/Contents/" + f.path)) == f.path,
+                      let d = readRegularFile(contentsURL.appendingPathComponent(f.path), maxBytes: 256 << 20) else { return false }
+                return sha256Hex(d) == f.sha256
+            }
+        }
+        let records = store.allRecords()
+        if let r = records.first(where: { $0.zipSHA256 == sha }), matches(r) { return sha }
+        return records.first(where: matches)?.zipSHA256
+    }
+
+    private func perform(_ entries: [SwapEntry], marker newMarker: ClientMarker?) throws {
+        let fd = try openContents()
+        defer { close(fd) }
+        for e in entries { try checkTarget(fd, e.path, requireFile: true) }
+        let id = UUID().uuidString
+        var journal = Journal(previousMarker: ClientMarker.read(bundle), stageDir: ".sparklab-stage-\(id)", undoDir: ".sparklab-undo-\(id)", entries: [])
+        var journalWritten = false
+        do {
+            guard mkdirat(fd, journal.stageDir, 0o700) == 0, mkdirat(fd, journal.undoDir, 0o700) == 0 else { throw ClientSwapError.io }
+            for (i, e) in entries.enumerated() {
+                let stage = "\(journal.stageDir)/\(i)"
+                try writeFile(fd, stage, e.data, mode: e.mode)
+                journal.entries.append(.init(path: e.path, stage: stage, undo: "\(journal.undoDir)/\(i)"))
+            }
+            try writeJournal(journal, fd: fd)
+            journalWritten = true
+            guard !isGameRunning() else { throw ClientSwapError.gameRunning }
+            var done = 0
+            for je in journal.entries {
+                try move(fd, je.path, je.undo)
+                try move(fd, je.stage, je.path)
+                done += 1
+                if abandonAfterRenames == done { throw AbandonSignal() }
+                if faultAfterRenames == done { throw ClientSwapError.io }
+            }
+            for (je, e) in zip(journal.entries, entries) {
+                guard let now = readRegularFile(contentsURL.appendingPathComponent(je.path), maxBytes: e.data.count), now == e.data
+                else { throw ClientSwapError.verifyFailed }
+            }
+            if let newMarker { try writeMarkerOnly(newMarker) }
+            else { do { try ClientMarker.remove(from: bundle) } catch { throw ClientSwapError.io } }
+            if abandonAfterMarker { throw AbandonSignal() }
+            unlinkat(fd, Self.journalName, 0)
+            fsync(fd)
+            try? FileManager.default.removeItem(at: contentsURL.appendingPathComponent(journal.stageDir))
+            try? FileManager.default.removeItem(at: contentsURL.appendingPathComponent(journal.undoDir))
+        } catch is AbandonSignal {
+            throw ClientSwapError.io
+        } catch {
+            if journalWritten { try? rollback(journal, fd: fd) }
+            else {
+                try? FileManager.default.removeItem(at: contentsURL.appendingPathComponent(journal.stageDir))
+                try? FileManager.default.removeItem(at: contentsURL.appendingPathComponent(journal.undoDir))
+            }
+            throw (error as? ClientSwapError) ?? ClientSwapError.io
+        }
+    }
+
+    private func writeJournal(_ j: Journal, fd: Int32) throws {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        do { try atomicWrite(try enc.encode(j), to: contentsURL.appendingPathComponent(Self.journalName), mode: 0o600) }
+        catch { throw ClientSwapError.io }
+        fsync(fd)
+    }
+
+    /// Undo files go back over their targets (reverse order), the previous marker is restored, then the journal and folders go.
+    private func rollback(_ j: Journal, fd: Int32) throws {
+        for e in j.entries.reversed() {
+            var st = stat()
+            guard fstatat(fd, e.undo, &st, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+            try checkTarget(fd, e.path, requireFile: false)
+            try move(fd, e.undo, e.path)
+        }
+        if let m = j.previousMarker { try writeMarkerOnly(m) }
+        else { do { try ClientMarker.remove(from: bundle) } catch { throw ClientSwapError.io } }
+        unlinkat(fd, Self.journalName, 0)
+        fsync(fd)
+        try? FileManager.default.removeItem(at: contentsURL.appendingPathComponent(j.stageDir))
+        try? FileManager.default.removeItem(at: contentsURL.appendingPathComponent(j.undoDir))
+    }
+
+    /// Without a journal: stage folders and temp files are junk; undo folders go only when empty.
+    private func sweep() {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: contentsURL.path)) ?? [] {
+            let url = contentsURL.appendingPathComponent(name)
+            if name.hasPrefix(".sparklab-stage-") || name.hasPrefix(".sparklab-tmp-") {
+                try? fm.removeItem(at: url)
+            } else if name.hasPrefix(".sparklab-undo-"), ((try? fm.contentsOfDirectory(atPath: url.path)) ?? ["x"]).isEmpty {
+                try? fm.removeItem(at: url)
+            }
+        }
+    }
+}
+
+/// Play's view of the swapper: recover, ask the planner, then install or restore.
+public struct ClientSwapperAdapter: ClientSwapping {
+    private let swapper: ClientSwapper
+    public init(swapper: ClientSwapper) { self.swapper = swapper }
+
+    public func prepare(for profile: Profile) throws -> ClientPrepareNote? {
+        try swapper.recoverIfNeeded()
+        let store = swapper.store
+        let action = ClientPlanner.decide(binding: profile.clientBinding, versionURL: profile.config.versionURL,
+                                          marker: ClientMarker.read(swapper.bundle), hasVariant: { store.record(sha256: $0) != nil })
+        switch action {
+        case .none: return nil
+        case .missingVariant: return .missingVariant
+        case .install(let sha):
+            try swapper.install(sha256: sha)
+            return nil
+        case .restoreOriginal:
+            do { try swapper.restoreOriginal() } catch ClientSwapError.originalsUnknown { return .originalsUnknown }
+            return nil
+        }
+    }
+}

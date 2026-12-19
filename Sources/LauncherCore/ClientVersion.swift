@@ -32,8 +32,9 @@ public enum ClientVersion {
         return n
     }
 
-    /// Build of the game bundle at `bundle`, read from `Contents/Info.plist`. Nil when unreadable.
+    /// Build of the game bundle at `bundle`: the installed server patch's marker when valid, else `Contents/Info.plist`. Nil when unreadable.
     public static func installedBuild(bundle: URL) -> Int? {
+        if let marker = ClientMarker.read(GameBundle(root: bundle)) { return marker.build }
         let plist = bundle.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: plist),
               let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
