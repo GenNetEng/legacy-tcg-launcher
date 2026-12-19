@@ -427,6 +427,60 @@ func runClientVariantChecks() async {
             check("swap: other bundle untouched", fileData(b, "MacOS/x") == Data("stock-exe".utf8))
         }
     } else { check("swap: fixture offers", false) }
+    // MARK: Task 6 binding, planner, staleness
+    do {
+        let h1 = String(repeating: "a", count: 64), h2 = String(repeating: "b", count: 64)
+        let url = "https://assets.example.org/"
+        let bind = ClientBinding(build: 5840, zipSHA256: h1, serverHost: "assets.example.org")
+        let mk1 = ClientMarker(build: 5840, zipSHA256: h1), mk2 = ClientMarker(build: 5841, zipSHA256: h2)
+        func decide(_ b: ClientBinding?, _ m: ClientMarker?, url u: String = url, has: Bool = true) -> ClientAction {
+            ClientPlanner.decide(binding: b, versionURL: u, marker: m, hasVariant: { _ in has })
+        }
+        check("planner: no binding, no marker", decide(nil, nil) == .none)
+        check("planner: no binding, marker restores", decide(nil, mk1) == .restoreOriginal)
+        check("planner: marker matches binding", decide(bind, mk1) == .none)
+        check("planner: marker differs installs", decide(bind, mk2) == .install(sha256: h1))
+        check("planner: no marker installs", decide(bind, nil) == .install(sha256: h1))
+        check("planner: variant missing", decide(bind, nil, has: false) == .missingVariant)
+        check("planner: marker matches even if variant missing", decide(bind, mk1, has: false) == .none)
+        check("planner: other host treated as unbound (marked bundle)", decide(ClientBinding(build: 5840, zipSHA256: h1, serverHost: "evil.example.net"), mk1) == .restoreOriginal)
+        check("planner: other host treated as unbound (clean bundle)", decide(ClientBinding(build: 5840, zipSHA256: h1, serverHost: "evil.example.net"), nil) == .none)
+        check("planner: host compare ignores case", decide(ClientBinding(build: 5840, zipSHA256: h1, serverHost: "ASSETS.example.org"), nil) == .install(sha256: h1))
+        for bad in ["../x", String(repeating: "A", count: 64), String(repeating: "a", count: 63), ""] {
+            check("planner: bad hash '\(bad.prefix(8))' is missingVariant", decide(ClientBinding(build: 5840, zipSHA256: bad, serverHost: "assets.example.org"), nil) == .missingVariant)
+        }
+        check("planner: unparsable versionURL treats binding as unbound", decide(bind, nil, url: "not a url") == .none)
+        check("stale: newer server build", PatchStaleness.evaluate(binding: bind, serverBuild: 5900, zipSHA256: h1) == .newBuild(5900))
+        check("stale: same build, hash changed", PatchStaleness.evaluate(binding: bind, serverBuild: 5840, zipSHA256: h2) == .hashChanged)
+        check("stale: same build, same hash", PatchStaleness.evaluate(binding: bind, serverBuild: 5840, zipSHA256: h1) == .current)
+        check("stale: older server build", PatchStaleness.evaluate(binding: bind, serverBuild: 5800, zipSHA256: h1) == .serverOlder(5800))
+        check("stale: unknown server build", PatchStaleness.evaluate(binding: bind, serverBuild: nil, zipSHA256: h1) == .unknown)
+        check("stale: same build, no hash is current", PatchStaleness.evaluate(binding: bind, serverBuild: 5840, zipSHA256: nil) == .current)
+        // Profile schema
+        let dir = tempDir()
+        let ps = ProfileStore(directory: dir)
+        let created = try? ps.create(name: "Bound", config: sampleCfg)
+        check("binding: create returns nil binding", created?.clientBinding == nil)
+        if var p = created {
+            p.clientBinding = bind
+            try? ps.update(p)
+            check("binding: survives update and list", (try? ps.list())?.first?.clientBinding == bind)
+            let raw = (try? Data(contentsOf: dir.appendingPathComponent("profiles.json"))).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            check("binding: written under clientBinding", raw.contains("clientBinding") && raw.contains("assets.example.org"))
+            p.clientBinding = nil
+            try? ps.update(p)
+            let raw2 = (try? Data(contentsOf: dir.appendingPathComponent("profiles.json"))).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            check("binding: nil binding is not written", !raw2.contains("clientBinding"))
+        } else { check("binding: fixture profile", false) }
+        // A profiles.json written by 0.6.0 has no clientBinding key.
+        let legacyDir = tempDir()
+        try? FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        let legacyID = UUID()
+        let legacy = #"[{"id":"\#(legacyID.uuidString)","name":"Old","config":{"hostname":"127.0.0.1","versionURL":"http://127.0.0.1:8000/","assetURL":"http://127.0.0.1:8000/assets/"}}]"#
+        try? Data(legacy.utf8).write(to: legacyDir.appendingPathComponent("profiles.json"))
+        let loaded = try? ProfileStore(directory: legacyDir).list()
+        check("binding: 0.6.0 profiles.json decodes with nil", loaded?.count == 1 && loaded?.first?.clientBinding == nil && loaded?.first?.name == "Old", "\(String(describing: loaded))")
+    }
 }
 
 /// Throwaway game bundle: cake.cfg, MacOS/x (755), Info.plist with the given CFBundleVersion, one managed dll.
