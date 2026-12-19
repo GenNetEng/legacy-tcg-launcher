@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.6.0] - 2026-12-18
+
+### Added
+- About panel (version, "Built by SparkLab", the game's developer and publisher, the unofficial disclaimer) and a Help menu: User guide, Server listing format, Report an issue, Disclaimer, and a static How It Works sheet.
+- App icon (`Resources/AppIcon.icns`, wired through `build-app.sh` and `Info.plist`), the SparkLab mark in the sidebar header and empty states, and a faint watermark in the Play hero that scales with the hero.
+- `docs/user-guide.md` and screenshots under `docs/images/`; README rewritten with install, first-run (quarantine, App Management), build and package steps. `CoreChecks` verifies doc links, screenshots and that the guide lists every server status and shape.
+- `AppInfo`, `HelpLinks` and `WatermarkLayout` in `LauncherCore`.
+
+### Changed
+- The app is named "SparkLab's Legacy TCG Launcher" (window title, About, `CFBundleDisplayName`, README).
+- Listings: stored URLs that fail validation are dropped on the next write and no longer count toward the 20-listing cap; removing a listing reports a failed write and keeps the listing; a zero-width joiner is kept between emoji in names, with a 300-scalar cap (#83, #84, #85). A TCP connect to listed hostnames, LAN included, is documented as accepted (#86).
+- `CoreChecks` grows from 647 to 719 checks.
+
+### Known limitations
+- The packaged app has not been hand-checked for the icon, watermark proportions, About and Help menu; user-guide screenshots are older offscreen renders.
+- Still ad-hoc signed and not notarized; Apple silicon, macOS 14 or newer.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added
