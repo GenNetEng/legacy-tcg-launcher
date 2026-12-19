@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.7.0] - 2026-12-19
+
+### Added
+- Client patching: some servers (for example PTCGO Revival, build 5840) expect a modified game client, and the game's own updater cannot fetch it ("Error during update."). A server can publish the modified files as a small zip; the launcher downloads it over https from the profile's own host only (50 MiB cap), verifies every path against the zip's own file list, and stores it.
+- Per-profile card on the Play tab with Review and Restore. Review shows the host, URL, build, SHA-256 and file list before anything is applied; consent is per profile and saved as a client binding (build and hash), never imported with a profile. A changed patch needs a new confirmation.
+- Play swaps the five patch files into the one game bundle atomically, with a recovery journal and a marker file, and restores the stock files for a profile that is not bound. If a swap fails nothing is launched. Play is blocked while a patch is being applied or restored, and restore is refused while the game is running.
+- `LauncherCore` client engine: bounded ZIP reader, patch verifier and fetcher, variant store, bundle marker, swap with recovery, profile binding, planner, staleness check (once per profile per session) and approval service.
+- `docs/client-patching-for-windows-launchers.md` (what the patch changes and how to apply it elsewhere) and a client patching section in the user guide.
+
+### Changed
+- `CoreChecks` grows from 719 to 1101 checks, including env-gated checks against a copy of the real installed game and the real patch zip.
+
+### Known limitations
+- Verified live on a copy of the game against PTCGO Revival: offer, consent, apply, Play on 5840, restore refused while running, restore after quit, and a round trip back to stock 5815 that deleted no files. Not verified in the real app: the "changed" card, a mid-swap failure, too-large and hash errors in the UI, and the macOS Desktop-folder prompt for an app in /Applications.
+- Which of the patch's changes skips the dead official update host is not proven. The staleness check downloads the whole zip (expected about 2 MB) once per profile per session.
+- Deferred review items are in issues #99 and #102.
+- Still ad-hoc signed and not notarized; Apple silicon, macOS 14 or newer.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added
