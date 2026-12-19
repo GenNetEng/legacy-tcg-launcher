@@ -1,0 +1,86 @@
+# SparkLab's Legacy TCG Launcher: user guide
+
+An unofficial macOS launcher that switches which server the legacy Pokémon Trading Card Game Online client talks to. It does this by editing the three server lines in your own copy's `cake.cfg`. You must supply your own copy of the game. The [disclaimer](../README.md#disclaimer) applies.
+
+![The Play tab](images/play.png)
+
+## Profiles and Play
+
+A **profile** is a saved server: a name plus the three values the game reads from `cake.cfg` (hostname, server URL, asset URL). The sidebar lists your profiles under SERVERS.
+
+- **Play** writes the selected profile's three lines into the game's `cake.cfg`, then opens the game. Quit the game before you switch servers.
+- The first Play keeps a copy of the original as `cake.cfg.orig` next to `cake.cfg` (see [Rolling back](#rolling-back)).
+- The first launch after a server switch re-downloads game data. That is the game, not the launcher.
+- The bar under the main area shows which game the launcher will edit (default `/Applications/Pokemon Trading Card Game Online.app`). **Change** picks another one; it shows "valid" when the bundle has a `cake.cfg`.
+- The first Play may ask for System Settings > Privacy & Security > **App Management**, which macOS needs before one app may edit another's files. The status bar offers an **Open System Settings** button.
+
+## Add, edit, duplicate, delete
+
+Use the **+**, duplicate and **−** buttons under the sidebar. Deleting a profile only removes it from the launcher; the game is not changed.
+
+On the **Edit** tab you change **Name** and **Server URL**, plus **Hostname** and **Asset URL** under Advanced. Play is disabled while you edit. **Save** applies the change; **Cancel** or Discard drops it. Invalid values are marked in red with a short reason.
+
+## Import a cake.cfg
+
+**Import** in the sidebar makes a new profile from existing server settings. Pick one source:
+
+- **Paste**: paste the `cake.cfg` snippet a server operator published (the three-line form; the old seven-line form is accepted and the extra lines are ignored).
+- **Choose file…**: pick a `cake.cfg` file.
+- **URL**: fetch a snippet from an https address (plain http only for localhost). Redirects are not followed.
+
+The preview shows the name and the three values before anything is saved. If the name is taken the launcher suggests a free one. **Import as new profile** saves it. Nothing connects to the server until you press Play.
+
+## The Directory: browsing servers
+
+The **Directory** switch at the top of the sidebar shows **listings**: small JSON files, published by someone you trust, that name a set of servers. The launcher ships with none. The format is in [Server listing format](listing-format.md).
+
+![The Directory view](images/directory.png)
+
+1. **Add listing** and paste the listing's https URL. A warning explains the risk: a listing can point the game at any server, so only add ones you trust. Opening a listing contacts every server in it; nothing from your profiles is sent.
+2. Pick a listing in the sidebar to see its servers with live status.
+3. **Add** on a server opens a preview, then saves it as a normal profile. **Refresh** reloads the listing and rechecks every server.
+4. The **−** button under the list removes the selected listing. Profiles you added from it stay.
+
+You can keep up to 20 listings. If saving fails, the status bar says so and the listing stays.
+
+## Status dots
+
+Each server shows a status. Every state has its own shape, so colour is never the only clue.
+
+| Status | Shape | Meaning |
+| --- | --- | --- |
+| **Online** | filled circle | The server answered and its game port is open. Latency is shown. |
+| **Starting** | half circle | The server is up but still starting. |
+| **No game port** | diamond | The server answered but the game port is closed. |
+| **Offline** | cross | The server did not answer. The reason is shown on the Play tab. |
+| **Checking…** | hollow circle | A check is running. |
+| **Not checked** | hollow circle | No check has run yet. Press Refresh. |
+
+The launcher rechecks every profile regularly while its window is active, and when you press **Refresh**.
+
+### Offline and version-mismatch cards
+
+When a server is **Offline** the Play tab shows a red card with the reason. Check the URL on the Edit tab, or Refresh. Play still works.
+
+When the server's expected client build and your installed build are both known and differ, a yellow **Client version mismatch** card appears ("Server expects build N, you have M"). Play still works; the game may not run.
+
+## How it works
+
+**Help > How It Works…** opens a short in-app summary of the above.
+
+![How it works](images/how-it-works.png)
+
+## Rolling back
+
+The first Play saves your original `cake.cfg` as `cake.cfg.orig` in the same folder (inside the game bundle, `Contents/Resources`). To undo everything the launcher did, quit the game and copy `cake.cfg.orig` over `cake.cfg`.
+
+## Troubleshooting
+
+- **macOS blocks the launcher the first time**: it is ad-hoc signed and not notarized. See the install steps in the [README](../README.md#install-from-a-release).
+- **Play says it could not write cake.cfg**: allow the launcher under System Settings > Privacy & Security > **App Management**, then press Play again.
+- **"invalid" next to the game path**: the chosen app has no `cake.cfg`. Press **Change** and pick the game.
+- **Game still running**: quit it first; Play will not switch servers underneath a running game.
+- **A server shows Offline but others work**: check the Server URL and Hostname on the Edit tab.
+- **A listing "Couldn't load"**: the URL must be https, return the file directly (no redirect), and match the [format](listing-format.md).
+- **Profiles file unreadable**: the launcher leaves it untouched and says so. Fix or remove `~/Library/Application Support/PTCGOLauncher/profiles.json`.
+- **Something else**: Help > Report an Issue… opens the issue tracker.

@@ -1,5 +1,7 @@
 # Server listing format
 
+Back to the [user guide](user-guide.md).
+
 A listing is a small JSON file that names a set of servers. The launcher's Directory view fetches a listing you add by URL, shows its servers with live status, and adds the ones you pick as normal profiles. The launcher ships with no listing; anyone can host their own.
 
 ## Example
