@@ -82,14 +82,32 @@ public struct ServerListing: Equatable, Sendable {
         return trimmed
     }
 
+    /// A real emoji symbol (not a digit, `#`, `*` or `©`-style text symbol alone: those also carry the emoji property).
+    private static func isEmoji(_ scalar: Unicode.Scalar) -> Bool { scalar.value > 0x7F && scalar.properties.isEmoji }
+
+    /// True when the scalar before `index` ends an emoji: an emoji shown as a picture, or a text-style emoji followed by the variation selector FE0F.
+    private static func endsEmoji(_ scalars: [Unicode.Scalar], before index: Int) -> Bool {
+        let prev = scalars[index - 1]
+        if prev == "\u{FE0F}" { return index >= 2 && isEmoji(scalars[index - 2]) }
+        return isEmoji(prev) && prev.properties.isEmojiPresentation
+    }
+
     /// Display name: a line break refuses it; other control and bidi characters are stripped; trimmed; 1...100 characters.
+    /// A zero-width joiner is kept only when it sits directly between two emoji (a variation selector may follow the first), so emoji sequences survive.
     private static func cleanName(_ value: Any?) -> String? {
         guard let s = value as? String, !s.unicodeScalars.contains(where: { CharacterSet.newlines.contains($0) }) else { return nil }
+        let scalars = Array(s.unicodeScalars)
         var out = String.UnicodeScalarView()
-        for scalar in s.unicodeScalars where !CharacterSet.controlCharacters.contains(scalar) && !ProfileImport.isBidiControl(scalar) {
-            out.append(scalar)
+        for (i, scalar) in scalars.enumerated() {
+            if scalar == "\u{200D}" {
+                let joinsEmoji = i > 0 && i + 1 < scalars.count && endsEmoji(scalars, before: i) && isEmoji(scalars[i + 1])
+                if joinsEmoji { out.append(scalar) }
+            } else if !CharacterSet.controlCharacters.contains(scalar) && !ProfileImport.isBidiControl(scalar) {
+                out.append(scalar)
+            }
         }
         let cleaned = String(out).trimmingCharacters(in: .whitespaces)
-        return (1...maxNameLength).contains(cleaned.count) ? cleaned : nil
+        // Joined emoji count as one character, so the scalar count is capped too.
+        return (1...maxNameLength).contains(cleaned.count) && cleaned.unicodeScalars.count <= 3 * maxNameLength ? cleaned : nil
     }
 }

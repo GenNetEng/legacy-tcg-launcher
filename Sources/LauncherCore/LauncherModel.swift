@@ -339,10 +339,16 @@ public final class LauncherModel {
         return result
     }
 
-    public func removeListing(_ url: String) {
-        settings.removeListingURL(url)
+    /// Returns false, with an error status, when the change could not be saved; the listing then stays.
+    @discardableResult
+    public func removeListing(_ url: String) -> Bool {
+        guard settings.removeListingURL(url) else {
+            status = Status(text: "Couldn't remove the listing (I/O error).", kind: .error)
+            return false
+        }
         listingURLs = settings.listingURLs
         listings.forget(url)
+        return true
     }
 
     /// Adding a server from a listing is blocked while a profile is being edited, like import.

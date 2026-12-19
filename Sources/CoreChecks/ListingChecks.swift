@@ -105,6 +105,23 @@ func runListingParserChecks() {
     if case .success(let l) = parsed(Data(#"{"name":"\#(dirty)","servers":[{"name":"\#(dirty)","hostname":"a","versionURL":"https://a/","assetURL":"https://a/"}]}"#.utf8)) {
         check("listing: bidi and control characters stripped from names", l.name == "AB" && l.servers[0].name == "AB", "\(l.name) / \(l.servers[0].name)")
     } else { check("listing: bidi and control characters stripped from names", false) }
+    // #85: ZWJ survives only between emoji; otherwise stripped.
+    func nameOf(_ jsonEscaped: String) -> String? {
+        if case .success(let l) = parsed(Data(#"{"name":"\#(jsonEscaped)","servers":[]}"#.utf8)) { return l.name }
+        return nil
+    }
+    let man = "\\ud83d\\udc68", woman = "\\ud83d\\udc69", girl = "\\ud83d\\udc67", zwj = "\\u200d"
+    check("listing name: family emoji keeps its joiners", nameOf(man + zwj + woman + zwj + girl) == "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "\(String(describing: nameOf(man + zwj + woman + zwj + girl)))")
+    check("listing name: VS16 then ZWJ kept (heart on fire)", nameOf("\\u2764\\ufe0f" + zwj + "\\ud83d\\udd25") == "\u{2764}\u{FE0F}\u{200D}\u{1F525}")
+    check("listing name: ZWJ between letters stripped", nameOf("A" + zwj + "B") == "AB")
+    check("listing name: ZWJ between emoji and letter stripped", nameOf(man + zwj + "B") == "\u{1F468}B" && nameOf("A" + zwj + man) == "A\u{1F468}")
+    check("listing name: leading ZWJ stripped", nameOf(zwj + man) == "\u{1F468}")
+    check("listing name: trailing ZWJ stripped", nameOf(man + zwj) == "\u{1F468}")
+    check("listing name: doubled ZWJ stripped", nameOf(man + zwj + zwj + woman) == "\u{1F468}\u{1F469}", "\(String(describing: nameOf(man + zwj + zwj + woman)))")
+    check("listing name: ZWJ after a letter plus VS16, or after a text symbol, stripped", nameOf("A\\ufe0f" + zwj + man) == "A\u{FE0F}\u{1F468}" && nameOf("\\u00a9" + zwj + man) == "\u{A9}\u{1F468}")
+    check("listing name: a chain of 200 joined emoji is refused (scalar cap)", nameOf(Array(repeating: man, count: 200).joined(separator: zwj)) == nil)
+    check("listing name: ZWNJ and bidi still stripped between emoji", nameOf(man + "\\u200c\\u202e" + woman) == "\u{1F468}\u{1F469}")
+    check("listing name: ZWJ separated from an emoji by a bidi mark is stripped", nameOf(man + "\\u202e" + zwj + woman) == "\u{1F468}\u{1F469}")
     // L5/L6 (review): hostile and odd input ends in a clean result, never a crash.
     parseFails("listing: 64 KB of nested brackets is not a listing", String(repeating: "[", count: ServerListing.maxBytes), .notListing)
     if case .success(let l) = parsed(Data(#"{"name":"First","name":"Second","servers":[]}"#.utf8)) { check("listing: duplicate keys parse without a crash", ["First", "Second"].contains(l.name)) }
@@ -256,6 +273,45 @@ func runListingStoreChecks() throws {
               try? Data(#"{"listingURLs":["http://example.com/x","https://ok.example/l"]}"#.utf8).write(to: d.appendingPathComponent("settings.json"))
               return SettingsStore(directory: d).listingURLs == ["https://ok.example/l"]
           }())
+
+    // #83: invalid stored values are dropped on the next write and stop counting toward the cap.
+    do {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("listing-83-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: d) }
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        let file = d.appendingPathComponent("settings.json")
+        func raw() -> String { ((try? String(contentsOf: file, encoding: .utf8)) ?? "").replacingOccurrences(of: "\\/", with: "/") }
+        let bad = "http://example.com/x"
+        let st = SettingsStore(directory: d)
+        try Data(#"{"bundlePath":"/tmp/Keep.app","listingURLs":["\#(bad)","https://ok.example/l"]}"#.utf8).write(to: file)
+        check("listing store #83: add drops the invalid stored value", st.addListingURL("https://new.example/l") == .added && !raw().contains(bad) && st.listingURLs == ["https://ok.example/l", "https://new.example/l"], raw())
+        try Data(#"{"bundlePath":"/tmp/Keep.app","listingURLs":["\#(bad)","https://ok.example/l"]}"#.utf8).write(to: file)
+        check("listing store #83: remove drops the invalid stored value", st.removeListingURL("https://ok.example/l") && !raw().contains(bad) && st.listingURLs.isEmpty, raw())
+        let many = (1...19).map { "\"https://dir.example/\($0)\"" } + ["\"\(bad)\"", "\"http://also.bad/y\""]
+        try Data("{\"listingURLs\":[\(many.joined(separator: ","))]}".utf8).write(to: file)
+        check("listing store #83: invalid values do not count toward the cap", st.addListingURL("https://dir.example/20") == .added && st.listingURLs.count == 20 && !raw().contains(bad), "\(st.listingURLs.count)")
+        try Data(#"{"bundlePath":"/tmp/Keep.app","listingURLs":["\#(bad)"]}"#.utf8).write(to: file)
+        try st.setBundleURL(URL(fileURLWithPath: "/tmp/Other.app"))
+        check("listing store #83: setting the bundle path also drops it and keeps the new path", !raw().contains(bad) && st.bundleURL.path == "/tmp/Other.app", raw())
+    }
+
+    // #84: a failed write is reported and leaves the listing in place.
+    do {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("listing-84-\(UUID().uuidString)")
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: d.path); try? FileManager.default.removeItem(at: d) }
+        let st = SettingsStore(directory: d)
+        _ = st.addListingURL("https://dir.example/a.json")
+        if getuid() == 0 {
+            print("SKIP  listing store #84: running as root, a read-only directory is still writable")
+        } else {
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: d.path)
+            check("listing store #84: remove with an unwritable settings file returns false and keeps the listing",
+                  st.removeListingURL("https://dir.example/a.json") == false && st.listingURLs == ["https://dir.example/a.json"])
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: d.path)
+        check("listing store #84: remove succeeds once writable", st.removeListingURL("https://dir.example/a.json") && st.listingURLs.isEmpty)
+        check("listing store #84: removing an unknown URL is not a failure", st.removeListingURL("https://never.example/x"))
+    }
 }
 
 // MARK: plan item 8: the documented sample is the one the parser accepts

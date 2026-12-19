@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ServerState: String, Equatable, Sendable {
+public enum ServerState: String, CaseIterable, Equatable, Sendable {
     case online, starting, partial, offline, checking
 }
 
