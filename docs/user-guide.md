@@ -56,7 +56,7 @@ Each server shows a status. Every state has its own shape, so colour is never th
 | **Checking…** | hollow circle | A check is running. |
 | **Not checked** | hollow circle | No check has run yet. Press Refresh. |
 
-The launcher rechecks every profile regularly while its window is active, and when you press **Refresh**.
+The launcher checks every profile once when it starts, and again whenever you press **Refresh** or save a change to a profile's server URL or hostname. It does not check on a timer, because each check makes a few requests that the server logs. Press **Refresh** to see current status and latency. Server operators can see exactly what is sent in [what the launcher sends to a server](server-requests.md).
 
 ### Offline and version-mismatch cards
 
