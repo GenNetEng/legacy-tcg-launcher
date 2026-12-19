@@ -38,4 +38,5 @@ A listing that breaks any of these is refused as a whole, with a message naming 
 - Serve it as a static file over https (plain http works only for localhost). The response must be HTTP 200 directly: redirects are refused.
 - The launcher sends nothing about the user's profiles when it fetches a listing.
 - Opening a listing probes every server in it once with a read-only GET, so the listing's operator and each listed host can see the request.
+- The status check makes a TCP connection to each listed `hostname` on the game port, including private and LAN addresses. Version and asset probes are https only (plain http only for localhost). This is accepted and covered by the trust warning below.
 - A listing can point the game at any server. Only add listings you trust. Adding a server always shows a preview first, and nothing connects until you press Play.

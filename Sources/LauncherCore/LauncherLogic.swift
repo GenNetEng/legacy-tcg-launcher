@@ -217,15 +217,26 @@ public struct SettingsStore: Sendable {
         return URL(fileURLWithPath: p)
     }
 
-    public func setBundleURL(_ url: URL) throws {
+    /// The stored file for a write: values that fail the URL rules are dropped here, so they stop counting toward the cap (#83).
+    private func readForWrite() -> Stored {
         var stored = read()
+        if let urls = stored.listingURLs { stored.listingURLs = urls.filter(Self.isValidListingURL) }
+        return stored
+    }
+
+    private static func isValidListingURL(_ text: String) -> Bool {
+        if case .success = ProfileFetcher.validateURL(text) { return true } else { return false }
+    }
+
+    public func setBundleURL(_ url: URL) throws {
+        var stored = readForWrite()
         stored.bundlePath = url.path
         try write(stored)
     }
 
-    /// Saved listing URLs in the order added. A stored value that no longer passes the URL rules is dropped on read.
+    /// Saved listing URLs in the order added. A stored value that no longer passes the URL rules is hidden on read and dropped on the next write.
     public var listingURLs: [String] {
-        (read().listingURLs ?? []).filter { if case .success = ProfileFetcher.validateURL($0) { return true } else { return false } }
+        (read().listingURLs ?? []).filter(Self.isValidListingURL)
     }
 
     /// Validates with the same rules as a fetch (https, loopback http, no userinfo), trims, ignores duplicates, caps at 20.
@@ -237,7 +248,7 @@ public struct SettingsStore: Sendable {
         case .failure(let e): return .invalid(e)
         }
         let value = url.absoluteString
-        var stored = read()
+        var stored = readForWrite()
         var urls = stored.listingURLs ?? []
         guard !urls.contains(value) else { return .duplicate }
         guard urls.count < Self.maxListings else { return .tooMany }
@@ -247,11 +258,14 @@ public struct SettingsStore: Sendable {
         return .added
     }
 
-    public func removeListingURL(_ text: String) {
-        var stored = read()
-        guard var urls = stored.listingURLs, let i = urls.firstIndex(of: text) else { return }
+    /// Returns false only when the file could not be written; the listing is then still stored. An unknown URL is not a failure.
+    @discardableResult
+    public func removeListingURL(_ text: String) -> Bool {
+        var stored = readForWrite()
+        guard var urls = stored.listingURLs, let i = urls.firstIndex(of: text) else { return true }
         urls.remove(at: i)
         stored.listingURLs = urls
-        try? write(stored)
+        do { try write(stored) } catch { return false }
+        return true
     }
 }
