@@ -4,7 +4,7 @@ An unofficial macOS launcher with switchable server profiles for the `cake.cfg` 
 
 Save several servers as profiles, see which are online, and press Play to point the game at one. Browse community servers through listings. If a server expects a modified client, the launcher can apply the server's published client patch, only after showing you what it is and getting your OK, and restore the original files afterwards. Requires Apple silicon and macOS 14 or newer, and your own copy of the game.
 
-**Using it:** see the [user guide](docs/user-guide.md). Hosting a server directory: [listing format](docs/listing-format.md).
+**Using it:** see the [user guide](docs/user-guide.md). Hosting a server directory: [listing format](docs/listing-format.md). Running a server: [what the launcher sends to a server](docs/server-requests.md).
 
 ## Disclaimer
 

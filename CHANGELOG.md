@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.7.1] - 2026-12-19
+
+### Fixed
+- The launcher no longer probes every saved server every 30 seconds. Each status check is three HTTP requests plus a TCP connect, and servers log them, so a quiet server's log filled with launcher entries (#106). The launcher now checks every profile once when the window is first active, again when you press Refresh, and for one profile when you save a changed server URL or hostname. Switching windows does not check. The status and latency shown are as old as the last check; the Play tab shows when it ran.
+
+### Added
+- `docs/server-requests.md`: every request the launcher makes to a server and when, for server operators. Linked from the README and the user guide.
+
+### Changed
+- `CoreChecks` goes from 1101 to 1099 checks: the timer checks are replaced by launch-probe checks.
+- Docs (merged after 0.7.0): client patching in the README and user guide; the README disclaimer now says patching replaces a few game files with consent and restore; "Related projects" (Spirit-PTCGO, libre-tcg-online-launcher, ptcgotop.com); a note that the macOS Desktop-folder prompt was seen with the game on the Desktop.
+
+### Known limitations
+- Latency is still the time of the whole HTTPS health request (DNS, TCP, TLS, request, body), not a network round trip. Measuring a TCP connect to the game port is a possible later change.
+- Everything listed as unverified under 0.7.0 still applies. The new probe behavior is covered by automated checks only; it was not run by hand against a real server before this release.
+- Still ad-hoc signed and not notarized; Apple silicon, macOS 14 or newer.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added
