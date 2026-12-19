@@ -120,6 +120,19 @@ public enum StatusMessages {
             return Status(text: "Profile is invalid: \(describe(e)).", kind: .error)
         case .launchFailed(let detail):
             return Status(text: "Launch failed: \(detail)", kind: .error)
+        case .clientSwapFailed:
+            return Status(text: "Couldn't switch the game client. Nothing was launched.", kind: .error)
+        }
+    }
+
+    public static func launched(_ name: String, note: ClientPrepareNote?) -> Status {
+        let base = launched(name)
+        switch note {
+        case nil: return base
+        case .missingVariant?:
+            return Status(text: "\(base.text) This profile's server patch isn't saved on this Mac, so the game client was left as it is.", kind: .info)
+        case .originalsUnknown?:
+            return Status(text: "\(base.text) The game still has a patched client; reinstall the game to get the stock files back.", kind: .info)
         }
     }
 

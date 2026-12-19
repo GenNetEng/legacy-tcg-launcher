@@ -290,3 +290,26 @@ public struct ClientSwapper: Sendable {
         }
     }
 }
+
+/// Play's view of the swapper: recover, ask the planner, then install or restore.
+public struct ClientSwapperAdapter: ClientSwapping {
+    private let swapper: ClientSwapper
+    public init(swapper: ClientSwapper) { self.swapper = swapper }
+
+    public func prepare(for profile: Profile) throws -> ClientPrepareNote? {
+        try swapper.recoverIfNeeded()
+        let store = swapper.store
+        let action = ClientPlanner.decide(binding: profile.clientBinding, versionURL: profile.config.versionURL,
+                                          marker: ClientMarker.read(swapper.bundle), hasVariant: { store.record(sha256: $0) != nil })
+        switch action {
+        case .none: return nil
+        case .missingVariant: return .missingVariant
+        case .install(let sha):
+            try swapper.install(sha256: sha)
+            return nil
+        case .restoreOriginal:
+            do { try swapper.restoreOriginal() } catch ClientSwapError.originalsUnknown { return .originalsUnknown }
+            return nil
+        }
+    }
+}

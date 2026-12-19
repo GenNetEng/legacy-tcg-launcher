@@ -35,6 +35,8 @@ public final class LauncherModel {
     private let opener: AppOpening
     private let isGameRunning: @Sendable (GameBundle) -> Bool
     private let prober: ServerProbing
+    private let clientStore: ClientVariantStore
+    private let patchService: ClientPatchService
     private var pollTask: Task<Void, Never>?
     private var probeTasks: [UUID: Task<Void, Never>] = [:]
     private var probeTokens: [UUID: UUID] = [:]
@@ -59,11 +61,14 @@ public final class LauncherModel {
                 isGameRunning: @escaping @Sendable (GameBundle) -> Bool = { BundleLocator.isRunning($0) },
                 prober: ServerProbing = ServerProbe(transport: NetworkProbeTransport()),
                 listingTransport: ProbeTransport = NetworkProbeTransport(),
+                clientDirectory: URL? = nil,
                 pollInterval: Duration = .seconds(30),
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.now = now
         store = ProfileStore(directory: directory)
+        clientStore = ClientVariantStore(directory: clientDirectory ?? directory.appendingPathComponent("clients"))
+        patchService = ClientPatchService(store: clientStore, profiles: store, fetcher: PatchFetcher(transport: listingTransport))
         settings = SettingsStore(directory: directory)
         self.opener = opener
         self.isGameRunning = isGameRunning
@@ -95,6 +100,28 @@ public final class LauncherModel {
         selectedID = profiles.first?.id
         revalidate()
         applyBundle()
+        recoverClient()
+    }
+
+    /// Roll back a client swap that was interrupted (crash, power loss). Never while the game is running.
+    private func recoverClient() {
+        guard let bundle, !gameRunning else { return }
+        do { try ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { [isGameRunning] in isGameRunning(bundle) }).recoverIfNeeded() }
+        catch { status = Status(text: "An interrupted game client change couldn't be undone. Reinstall the game to get its stock files back.", kind: .error) }
+        readInstalledBuild()
+    }
+
+    /// Binds an owner-approved server patch to a profile and replaces the cached copy so Play never uses a stale one.
+    @discardableResult
+    public func approvePatch(_ offer: PatchOffer, for id: UUID) -> Bool {
+        do {
+            let updated = try patchService.approve(offer, for: id)
+            if let i = profiles.firstIndex(where: { $0.id == id }) { profiles[i] = updated }
+            return true
+        } catch {
+            status = Status(text: "Couldn't save the server patch approval.", kind: .error)
+            return false
+        }
     }
 
     public func refreshRunning() {
@@ -109,6 +136,10 @@ public final class LauncherModel {
     // MARK: server status
 
     private struct ProbeKey: Equatable, Sendable { var versionURL: String; var hostname: String }
+
+    private static func serverHost(_ p: Profile) -> String {
+        ServerProbe.allowedBase(p.config.versionURL)?.host?.lowercased() ?? p.config.versionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     private static func key(_ p: Profile) -> ProbeKey? {
         let url = p.config.versionURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -282,8 +313,11 @@ public final class LauncherModel {
                 clearStatus(id)
                 startProbe(id)
             } else {
-                try store.update(d)
-                profiles[i] = d
+                // A binding is created only by `approvePatch`; an edit keeps it unless the server changed.
+                var saved = d
+                saved.clientBinding = Self.serverHost(d) == Self.serverHost(old) ? old.clientBinding : nil
+                try store.update(saved)
+                profiles[i] = saved
                 id = d.id
                 if d.name != old.name { suggestable.remove(id) }
                 if Self.key(d) != Self.key(old) {
@@ -440,13 +474,16 @@ public final class LauncherModel {
         isLaunching = true
         status = Status(text: "Applying…", kind: .info)
         let running = isGameRunning
+        let swapper = ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { running(bundle) })
         let launcher = GameLauncher(bundle: bundle,
                                     writer: CfgWriter(bundle: bundle, isGameRunning: { running(bundle) }),
-                                    opener: opener)
+                                    opener: opener,
+                                    client: ClientSwapperAdapter(swapper: swapper))
+        defer { readInstalledBuild() }
         do {
-            _ = try await launcher.play(profile)
+            let result = try await launcher.play(profile)
             lastAppliedID = profile.id
-            status = StatusMessages.launched(profile.name)
+            status = StatusMessages.launched(profile.name, note: result.clientNote)
         } catch let e as LaunchError {
             status = StatusMessages.launch(e)
         } catch {

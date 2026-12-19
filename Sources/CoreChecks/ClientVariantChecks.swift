@@ -481,6 +481,167 @@ func runClientVariantChecks() async {
         let loaded = try? ProfileStore(directory: legacyDir).list()
         check("binding: 0.6.0 profiles.json decodes with nil", loaded?.count == 1 && loaded?.first?.clientBinding == nil && loaded?.first?.name == "Old", "\(String(describing: loaded))")
     }
+    // MARK: Task 7 Play hook and approval service
+    if let offerA = await offerFor(variantZip(dll: "A-dll", exe: "A-exe")) {
+        let shaA = offerA.patch.zipSHA256
+        let host = "assets.example.org"
+        let cfgA = CakeConfig(hostname: host, versionURL: "https://\(host)/", assetURL: "https://\(host)/")
+        let boundP = Profile(name: "Bound", config: cfgA, clientBinding: ClientBinding(build: 5840, zipSHA256: shaA, serverHost: host))
+        let plainP = Profile(name: "Plain", config: cfgA)
+        let stockCfg = "hostname=127.0.0.1\n"
+        func rigL(saved: Bool = true) -> (GameBundle, ClientVariantStore, FakeOpener) {
+            let st = ClientVariantStore(directory: tempDir())
+            if saved { _ = try? st.save(offerA, serverHost: host) }
+            let b = makeFixtureBundle("L.app", build: "2.95.0.5815")
+            return (b, st, FakeOpener(cfgURL: b.cfgURL))
+        }
+        func launcherFor(_ b: GameBundle, _ st: ClientVariantStore, _ op: FakeOpener, running: Bool = false, fault: Int? = nil) -> (GameLauncher, ClientSpy) {
+            var sw = ClientSwapper(bundle: b, store: st, isGameRunning: { running })
+            sw.faultAfterRenames = fault
+            let spy = ClientSpy(inner: ClientSwapperAdapter(swapper: sw), cfgURL: b.cfgURL)
+            return (GameLauncher(bundle: b, writer: CfgWriter(bundle: b, isGameRunning: { running }), opener: op, client: spy), spy)
+        }
+        func playError(_ g: GameLauncher, _ p: Profile) async -> LaunchError? {
+            do { _ = try await g.play(p); return nil } catch { return error as? LaunchError }
+        }
+        do { // bound profile installs before the cfg is written
+            let (b, st, op) = rigL()
+            let (g, spy) = launcherFor(b, st, op)
+            let res = try? await g.play(boundP)
+            check("play-client: bound profile launches without a note", res != nil && res?.clientNote == nil)
+            check("play-client: variant installed before cfg write", spy.cfgAtPrepare == [stockCfg] && op.cfgAtOpen == [cfgA.serialize()], "\(spy.cfgAtPrepare) \(op.cfgAtOpen)")
+            check("play-client: patched files and marker in place", fileData(b, "MacOS/x") == Data("A-exe".utf8) && ClientMarker.read(b)?.zipSHA256 == shaA)
+        }
+        do { // unbound profile on a clean bundle: nothing changes
+            let (b, st, op) = rigL()
+            let before = snapshot(b)
+            let (g, _) = launcherFor(b, st, op)
+            let res = try? await g.play(plainP)
+            check("play-client: unbound clean bundle untouched", res != nil && res?.clientNote == nil && fileData(b, "MacOS/x") == Data("stock-exe".utf8) && ClientMarker.read(b) == nil && snapshot(b).filter({ $0.key != "Resources/cake.cfg" && $0.key != "Resources/cake.cfg.orig" }) == before.filter({ $0.key != "Resources/cake.cfg" }))
+        }
+        do { // unbound profile on a marked bundle restores first
+            let (b, st, op) = rigL()
+            try? ClientSwapper(bundle: b, store: st, isGameRunning: { false }).install(sha256: shaA)
+            let (g, spy) = launcherFor(b, st, op)
+            _ = try? await g.play(plainP)
+            check("play-client: unbound profile restores stock before cfg", fileData(b, "MacOS/x") == Data("stock-exe".utf8) && ClientMarker.read(b) == nil && spy.cfgAtPrepare == [stockCfg])
+        }
+        do { // swap failure stops everything
+            let (b, st, op) = rigL()
+            let (g, _) = launcherFor(b, st, op, fault: 1)
+            let err = await playError(g, boundP)
+            check("play-client: swap failure gives clientSwapFailed", err == .clientSwapFailed(.io), "\(String(describing: err))")
+            check("play-client: swap failure leaves cfg and opener alone", (try? String(contentsOf: b.cfgURL, encoding: .utf8)) == stockCfg && op.opened.isEmpty && fileData(b, "MacOS/x") == Data("stock-exe".utf8))
+        }
+        do { // game running
+            let (b, st, op) = rigL()
+            let before = snapshot(b)
+            let (g, _) = launcherFor(b, st, op, running: true)
+            let err = await playError(g, boundP)
+            check("play-client: running game gives applyFailed(.gameRunning)", err == .applyFailed(.gameRunning), "\(String(describing: err))")
+            check("play-client: running game swaps nothing", snapshot(b) == before && op.opened.isEmpty)
+        }
+        do { // invalid config swaps nothing
+            let (b, st, op) = rigL()
+            let before = snapshot(b)
+            var bad = cfgA; bad.hostname = "x\nhostname=evil"
+            let (g, _) = launcherFor(b, st, op)
+            var p = boundP; p.config = bad
+            let err = await playError(g, p)
+            if case .invalidProfile? = err { check("play-client: invalid profile rejected before the swap", snapshot(b) == before && op.opened.isEmpty) }
+            else { check("play-client: invalid profile rejected before the swap", false, "\(String(describing: err))") }
+        }
+        do { // missing variant: launches with a note
+            let (b, st, op) = rigL(saved: false)
+            let (g, _) = launcherFor(b, st, op)
+            let res = try? await g.play(boundP)
+            check("play-client: missing variant launches with a note", res?.clientNote == .missingVariant && op.opened.count == 1 && fileData(b, "MacOS/x") == Data("stock-exe".utf8))
+        }
+        do { // adopted bundle, unbound profile: originals unknown, still launches
+            let (b, st, op) = rigL()
+            try? ClientSwapper(bundle: b, store: st, isGameRunning: { false }).install(sha256: shaA)
+            let st2 = ClientVariantStore(directory: tempDir()); _ = try? st2.save(offerA, serverHost: host)
+            let (g, _) = launcherFor(b, st2, op)
+            let res = try? await g.play(plainP)
+            check("play-client: unknown originals launches with a note", res?.clientNote == .originalsUnknown && op.opened.count == 1 && fileData(b, "MacOS/x") == Data("A-exe".utf8))
+        }
+        // MARK: approval service
+        do {
+            let st = ClientVariantStore(directory: tempDir())
+            let pdir = tempDir(), ps = ProfileStore(directory: pdir)
+            let p1 = try? ps.create(name: "One", config: cfgA)
+            let p2 = try? ps.create(name: "Two", config: cfgA)
+            var other = cfgA; other.hostname = "other.example.org"; other.versionURL = "https://other.example.org/"; other.assetURL = other.versionURL
+            let p3 = try? ps.create(name: "Elsewhere", config: other)
+            let transport = FakeProbeTransport(routes: ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .rawReply(status: 200, body: variantZip(dll: "A-dll", exe: "A-exe"))])
+            let svc = ClientPatchService(store: st, profiles: ps, fetcher: PatchFetcher(transport: transport))
+            let offer = try? await svc.offer(versionURL: cfgA.versionURL)
+            check("service: offer writes nothing", offer != nil && !FileManager.default.fileExists(atPath: st.directory.path))
+            if let offer, let p1, let p2, let p3 {
+                if let updated = try? svc.approve(offer, for: p1.id) {
+                    check("service: approve sets binding", updated.clientBinding == ClientBinding(build: 5840, zipSHA256: shaA, serverHost: host))
+                    check("service: binding persisted", (try? ps.get(p1.id))?.clientBinding == updated.clientBinding)
+                } else { check("service: approve sets binding", false) }
+                let created = st.record(sha256: shaA)?.created
+                _ = try? svc.approve(offer, for: p2.id)
+                check("service: second profile reuses the stored variant", st.allRecords().count == 1 && st.record(sha256: shaA)?.created == created && (try? ps.get(p2.id))?.clientBinding?.zipSHA256 == shaA)
+                let st3 = ClientVariantStore(directory: tempDir())
+                let svc3 = ClientPatchService(store: st3, profiles: ps, fetcher: PatchFetcher(transport: transport))
+                do { _ = try svc3.approve(offer, for: p3.id); check("service: offer from another host refused", false) }
+                catch { check("service: offer from another host refused", (error as? PatchFetchError) == .hostMismatch, "\(error)") }
+                check("service: refused approval stores nothing and binds nothing", st3.allRecords().isEmpty && (try? ps.get(p3.id))?.clientBinding == nil)
+            } else { check("service: fixture", false) }
+        }
+        // MARK: model
+        do {
+            let dir = tempDir()
+            let ps = ProfileStore(directory: dir)
+            if let made = try? ps.create(name: "Srv", config: cfgA) {
+                let fixture = makeFixtureBundle("ModelG.app", build: "2.95.0.5815")
+                let op = FakeOpener(cfgURL: fixture.cfgURL)
+                let m = await MainActor.run { () -> LauncherModel in
+                    let m = LauncherModel(directory: dir, opener: op, isGameRunning: { _ in false }, prober: FakeProber())
+                    m.load(); m.setBundleURL(fixture.root); m.select(made.id)
+                    return m
+                }
+                let approved = await MainActor.run { m.approvePatch(offerA, for: made.id) }
+                let cached = await MainActor.run { m.profiles.first?.clientBinding?.zipSHA256 }
+                check("model: approve updates the cached profile", approved && cached == shaA)
+                await m.play()
+                let build = await MainActor.run { m.installedBuild }
+                check("model: Play installs the approved patch (no stale cache)", fileData(fixture, "MacOS/x") == Data("A-exe".utf8) && ClientMarker.read(fixture)?.zipSHA256 == shaA && build == 5840, "\(String(describing: build))")
+                await MainActor.run { _ = saveEdit(m) { $0.name = "Renamed" } }
+                let kept = await MainActor.run { m.profiles.first?.clientBinding?.zipSHA256 }
+                check("model: name edit keeps the binding", kept == shaA && (try? ps.get(made.id))?.clientBinding?.zipSHA256 == shaA)
+                await MainActor.run { _ = saveEdit(m) { $0.config.hostname = "other.example.org"; $0.config.versionURL = "https://other.example.org/"; $0.config.assetURL = "https://other.example.org/" } }
+                let cleared = await MainActor.run { m.profiles.first?.clientBinding }
+                check("model: changing the server clears the binding", cleared == nil && (try? ps.get(made.id))?.clientBinding == nil)
+                await m.play()
+                check("model: unbound Play restores stock", fileData(fixture, "MacOS/x") == Data("stock-exe".utf8) && ClientMarker.read(fixture) == nil)
+            } else { check("model: fixture profile", false) }
+        }
+        do { // load runs recovery only when the game is not running
+            let dir = tempDir()
+            let st = ClientVariantStore(directory: dir.appendingPathComponent("clients"))
+            _ = try? st.save(offerA, serverHost: host)
+            let fixture = makeFixtureBundle("Crash.app", build: "2.95.0.5815")
+            let before = snapshot(fixture)
+            var sw = ClientSwapper(bundle: fixture, store: st, isGameRunning: { false })
+            sw.abandonAfterRenames = 1
+            try? sw.install(sha256: shaA)
+            let journal = fixture.root.appendingPathComponent("Contents/.sparklab-journal.json")
+            await MainActor.run {
+                let m = LauncherModel(directory: dir, isGameRunning: { _ in true }, prober: FakeProber())
+                m.setBundleURL(fixture.root); m.load()
+            }
+            check("model: load does not recover while the game runs", FileManager.default.fileExists(atPath: journal.path))
+            await MainActor.run {
+                let m = LauncherModel(directory: dir, isGameRunning: { _ in false }, prober: FakeProber())
+                m.load()
+            }
+            check("model: load recovers when the game is not running", !FileManager.default.fileExists(atPath: journal.path) && snapshot(fixture) == before, "\(leftovers(fixture))")
+        }
+    } else { check("play-client: fixture offer", false) }
 }
 
 /// Throwaway game bundle: cake.cfg, MacOS/x (755), Info.plist with the given CFBundleVersion, one managed dll.
@@ -496,4 +657,19 @@ func makeFixtureBundle(_ name: String, build: String, reuse: URL? = nil) -> Game
     let plist = try! PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": build], format: .xml, options: 0)
     try? plist.write(to: root.appendingPathComponent("Contents/Info.plist"))
     return try! BundleLocator.validate(root)
+}
+
+/// Records the cake.cfg contents at the moment the client was prepared, then defers to the real adapter.
+final class ClientSpy: ClientSwapping, @unchecked Sendable {
+    private let inner: ClientSwapping
+    private let cfgURL: URL
+    private let lock = NSLock()
+    private var cfgs: [String?] = []
+    init(inner: ClientSwapping, cfgURL: URL) { self.inner = inner; self.cfgURL = cfgURL }
+    var cfgAtPrepare: [String?] { lock.withLock { cfgs } }
+    func prepare(for profile: Profile) throws -> ClientPrepareNote? {
+        let r = try inner.prepare(for: profile)
+        lock.withLock { cfgs.append(try? String(contentsOf: cfgURL, encoding: .utf8)) }
+        return r
+    }
 }
