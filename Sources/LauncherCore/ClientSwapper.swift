@@ -57,6 +57,8 @@ public struct ClientSwapper: Sendable {
         let oldMarker = ClientMarker.read(bundle)
         let newMarker = ClientMarker(build: store.record(sha256: sha)?.build ?? 1, zipSHA256: sha)
         let newPaths = files.map(\.path)
+        // Refuse a symlinked folder before anything is captured or changed (#127).
+        for p in newPaths { close(try openParent(fd, p, requireFile: true).dir) }
 
         let originals: [OriginalFile]?
         do { originals = try store.originals(for: bundle) } catch { throw ClientSwapError.io }
@@ -319,7 +321,7 @@ public struct ClientSwapper: Sendable {
         } catch is AbandonSignal {
             throw ClientSwapError.io
         } catch {
-            if journalWritten { try? rollback(journal, fd: fd) }
+            if journalWritten { try? rollback(journal, fd: fd, parents: parents) }
             else {
                 try? FileManager.default.removeItem(at: contentsURL.appendingPathComponent(journal.stageDir))
                 try? FileManager.default.removeItem(at: contentsURL.appendingPathComponent(journal.undoDir))
@@ -337,12 +339,14 @@ public struct ClientSwapper: Sendable {
     }
 
     /// Undo files go back over their targets (reverse order), the previous marker is restored, then the journal and folders go.
-    private func rollback(_ j: Journal, fd: Int32) throws {
-        for e in j.entries.reversed() {
+    /// `parents` (the folder handles of an in-process swap, one per journal entry) are used when given; crash recovery walks again.
+    private func rollback(_ j: Journal, fd: Int32, parents: [(dir: Int32, leaf: String)]? = nil) throws {
+        for (i, e) in j.entries.enumerated().reversed() {
             var st = stat()
             guard fstatat(fd, e.undo, &st, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
-            let parent = try openParent(fd, e.path, requireFile: false)
-            defer { close(parent.dir) }
+            let walked = parents == nil ? try openParent(fd, e.path, requireFile: false) : nil
+            defer { if let walked { close(walked.dir) } }
+            guard let parent = walked ?? parents?[i] else { throw ClientSwapError.io }
             guard renameat(fd, e.undo, parent.dir, parent.leaf) == 0 else { throw ClientSwapError.io }
         }
         if let m = j.previousMarker { try writeMarkerOnly(m) }
