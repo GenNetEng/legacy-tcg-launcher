@@ -3,11 +3,12 @@
 #   ./package-release.sh                build with build-app.sh, package, verify
 #   ./package-release.sh --skip-build   package the existing dist/PTCGOLauncher.app
 #   ./package-release.sh --verify ZIP   only verify an existing zip
+#   ./package-release.sh --verify-pkg PKG   only verify an existing installer package
 # Never uploads anything; prints the gh command to run by hand.
 set -euo pipefail
 
-# Resolve a --verify path against the caller's directory before changing into the repo.
-if [ "${1:-}" = "--verify" ] && [ $# -eq 2 ]; then
+# Resolve a --verify/--verify-pkg path against the caller's directory before changing into the repo.
+if { [ "${1:-}" = "--verify" ] || [ "${1:-}" = "--verify-pkg" ]; } && [ $# -eq 2 ]; then
     case "$2" in /*) ;; *) set -- "$1" "$PWD/$2" ;; esac
 fi
 cd "$(dirname "$0")"
@@ -46,6 +47,87 @@ verify_zip() {
     VERIFIED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
 }
 
+# Verify an installer package: it expands, installs only the app to /Applications as root, the app
+# is arm64 with a valid signature and a version equal to the package filename and package version,
+# the distribution requires Apple silicon and macOS 14 and carries the Welcome screen, and there is
+# no scripts directory (a postinstall ships only after the owner's experiment, plan item 3b).
+verify_pkg() {
+    local pkg="$1" name fver tmp comp info app archs v
+    [ -f "$pkg" ] || { echo "no such file: $pkg" >&2; return 1; }
+    name="$(basename "$pkg")"
+    case "$name" in
+        "$APP_NAME"-*-macos-arm64.pkg) fver="${name#"$APP_NAME"-}"; fver="${fver%-macos-arm64.pkg}" ;;
+        *) echo "FAIL: unexpected package filename $name" >&2; return 1 ;;
+    esac
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/ptcgo-verify-pkg.XXXXXX")"
+    trap '[ -z "${tmp:-}" ] || rm -rf "$tmp"' EXIT
+    pkgutil --expand-full "$pkg" "$tmp/x" >/dev/null || { echo "FAIL: package does not expand" >&2; return 1; }
+    grep -q 'hostArchitectures="arm64"' "$tmp/x/Distribution" || { echo "FAIL: distribution does not require arm64" >&2; return 1; }
+    grep -Eq 'os-version[^>]*min="14(\.0)?"' "$tmp/x/Distribution" || { echo "FAIL: distribution does not require macOS 14" >&2; return 1; }
+    [ -f "$tmp/x/Resources/welcome.html" ] || { echo "FAIL: package has no Welcome screen" >&2; return 1; }
+    comp="$(find "$tmp/x" -maxdepth 1 -name '*.pkg' | head -n 1)"
+    [ -n "$comp" ] || { echo "FAIL: no component package inside" >&2; return 1; }
+    [ ! -e "$comp/Scripts" ] || { echo "FAIL: unexpected scripts directory in package" >&2; return 1; }
+    info="$comp/PackageInfo"
+    [ "$(xmllint --xpath 'string(/pkg-info/@install-location)' "$info")" = "/Applications" ] \
+        || { echo "FAIL: install location is not /Applications" >&2; return 1; }
+    v="$(xmllint --xpath 'string(/pkg-info/@version)' "$info")"
+    [ "$v" = "$fver" ] || { echo "FAIL: version mismatch: package version $v, filename $fver" >&2; return 1; }
+    # The BOM lists every payload entry (pkgbuild may leave ._* files out of the extracted payload but
+    # still record them), so judge the payload by it: only the app. pkgbuild stores a file's extended
+    # attributes (e.g. com.apple.provenance, which macOS adds and a process cannot always remove) as
+    # a ._NAME entry; that is allowed only when NAME itself is in the payload. Any other ._ entry fails.
+    if lsbom -s "$comp/Bom" | awk -v app="./$APP_NAME.app" '
+        { path[NR] = $0; seen[$0] = 1 }
+        END {
+            for (i = 1; i <= NR; i++) {
+                p = path[i]; n = split(p, parts, "/"); base = parts[n]
+                dir = substr(p, 1, length(p) - length(base))
+                if (base ~ /^\._/) { if (!((dir substr(base, 3)) in seen)) bad = 1; continue }
+                if (p != "." && p != app && index(p, app "/") != 1) bad = 1
+            }
+            exit !bad
+        }'; then
+        echo "FAIL: unexpected payload entry (payload must be only $APP_NAME.app)" >&2; return 1
+    fi
+    [ -d "$comp/Payload/$APP_NAME.app" ] || { echo "FAIL: unexpected payload entry (no $APP_NAME.app)" >&2; return 1; }
+    # Owner root (uid 0); group root or admin (80).
+    if lsbom -p fug "$comp/Bom" | awk -F'\t' '($2 != 0) || ($3 != 0 && $3 != 80) {bad=1} END {exit !bad}'; then
+        echo "FAIL: payload owner is not root" >&2; return 1
+    fi
+    app="$comp/Payload/$APP_NAME.app"
+    codesign --verify --strict "$app" || { echo "FAIL: signature invalid in package payload" >&2; return 1; }
+    archs="$(lipo -archs "$app/Contents/MacOS/$APP_NAME")"
+    [ "$archs" = "arm64" ] || { echo "FAIL: expected arm64, got '$archs'" >&2; return 1; }
+    VERIFIED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+    [ "$VERIFIED_VERSION" = "$fver" ] || { echo "FAIL: version mismatch: app version $VERIFIED_VERSION, filename $fver" >&2; return 1; }
+}
+
+# Build the installer package from $1 (an app bundle) at $2, in a staging dir.
+build_pkg() {
+    local app="$1" out="$2" id version stage
+    id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist").pkg"
+    version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+    stage="$(mktemp -d "${TMPDIR:-/tmp}/ptcgo-pkg.XXXXXX")"
+    mkdir "$stage/root" "$stage/pkgs"
+    ditto --norsrc --noextattr --noqtn "$app" "$stage/root/$APP_NAME.app"
+    pkgbuild --root "$stage/root" --component-plist tools/installer/component.plist \
+        --identifier "$id" --version "$version" --install-location /Applications \
+        --ownership recommended "$stage/pkgs/component.pkg" >/dev/null
+    sed -e "s|@PKG_ID@|$id|g" -e "s|@VERSION@|$version|g" tools/installer/distribution.xml > "$stage/distribution.xml"
+    rm -f "$out"
+    productbuild --distribution "$stage/distribution.xml" --resources tools/installer/resources \
+        --package-path "$stage/pkgs" "$out" >/dev/null
+    rm -rf "$stage"
+}
+
+if [ "${1:-}" = "--verify-pkg" ]; then
+    [ $# -eq 2 ] || { echo "usage: $0 --verify-pkg PKG" >&2; exit 2; }
+    verify_pkg "$2"
+    echo "OK: $2 (version $VERIFIED_VERSION, installs $APP_NAME.app to /Applications as root, signature valid, arm64, requires arm64 and macOS 14, no scripts)"
+    exit 0
+fi
+
 if [ "${1:-}" = "--verify" ]; then
     [ $# -eq 2 ] || { echo "usage: $0 --verify ZIP" >&2; exit 2; }
     verify_zip "$2"
@@ -53,12 +135,12 @@ if [ "${1:-}" = "--verify" ]; then
     exit 0
 fi
 
-[ $# -le 1 ] || { echo "usage: $0 [--skip-build | --verify ZIP]" >&2; exit 2; }
+[ $# -le 1 ] || { echo "usage: $0 [--skip-build | --verify ZIP | --verify-pkg PKG]" >&2; exit 2; }
 SKIP_BUILD=0
 case "${1:-}" in
     "") ;;
     --skip-build) SKIP_BUILD=1 ;;
-    *) echo "usage: $0 [--skip-build | --verify ZIP]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--skip-build | --verify ZIP | --verify-pkg PKG]" >&2; exit 2 ;;
 esac
 
 APP="dist/$APP_NAME.app"
@@ -86,6 +168,14 @@ verify_zip "$ZIP"
 [ "$VERIFIED_VERSION" = "$VERSION" ] || { echo "FAIL: zip version $VERIFIED_VERSION != app version $VERSION" >&2; exit 1; }
 (cd dist/release && shasum -a 256 "$(basename "$ZIP")" > "$(basename "$ZIP").sha256")
 
+PKG="dist/release/$APP_NAME-$VERSION-macos-arm64.pkg"
+rm -f "$PKG" "$PKG.sha256"
+build_pkg "$APP" "$PKG"
+verify_pkg "$PKG"
+(cd dist/release && shasum -a 256 "$(basename "$PKG")" > "$(basename "$PKG").sha256")
+
 echo "Packaged and verified: $ZIP"
 cat "$ZIP.sha256"
-echo "Publish by hand, e.g.: gh release create v$VERSION --prerelease --notes-file <notes.md> $ZIP $ZIP.sha256"
+echo "Packaged and verified: $PKG"
+cat "$PKG.sha256"
+echo "Publish by hand, e.g.: gh release create v$VERSION --prerelease --notes-file <notes.md> $ZIP $ZIP.sha256 $PKG $PKG.sha256"
