@@ -17,6 +17,6 @@ One entry per channel, each optional. The channel is decided by the version: no 
 }
 ```
 
-A launcher follows its own channel and every more settled one, and the highest version wins: a stable build sees `stable`; an rc build sees `rc` and `stable`; a dev build sees all three. So an rc tester is moved to the final release when it ships. Remove a channel entry when it should say nothing (for example `dev` after the MVP ships).
+A launcher follows its own channel and every more settled one, and the highest version wins: a stable build sees `stable`; an rc build sees `rc` and `stable`; a dev build sees all three. So an rc tester is moved to the final release when it ships. Remove an `rc` or `dev` entry when it should say nothing (for example `dev` after the MVP ships). Never remove or break `stable`: a stable build with no valid `stable` entry reports "unexpected reply" on a manual check.
 
 To pull a bad release, point its channel back at the previous version.

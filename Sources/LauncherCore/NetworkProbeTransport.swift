@@ -10,7 +10,7 @@ public struct NetworkProbeTransport: ProbeTransport, UpdateTransport {
         try await get(url, timeout: timeout, maxBytes: maxBytes, headers: [:])
     }
 
-    /// Same GET with fixed request headers (the update check sets Accept and User-Agent). No cookies, credentials or cache either way.
+    /// Same GET with fixed request headers (the update check sets User-Agent only). No cookies, credentials or cache either way.
     public func get(_ url: URL, timeout: TimeInterval, maxBytes: Int, headers: [String: String]) async throws -> ProbeHTTPResponse {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
