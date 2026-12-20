@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.9.0] - 2026-12-20
+
+### Added
+- macOS installer package (#150): `package-release.sh` now builds and verifies `PTCGOLauncher-<version>-macos-arm64.pkg` (with a `.sha256`) next to the zip. It installs `PTCGOLauncher.app` to `/Applications`, requires Apple silicon and macOS 14, and shows a Welcome screen saying it is unsigned and pre-release. `--verify-pkg PKG` checks an existing package; `tools/check-installer.sh` runs 15 checks against real and deliberately broken packages. The README, user guide and `docs/releasing.md` lead with the package and cover upgrade, uninstall (needs an admin password; the installed app is root-owned), the data folder and the Open Anyway step.
+- Server status "Not checked" (#154): a server whose URL is plain http (not loopback) is no longer shown as Offline with "Blocked URL". The launcher does not probe it, says so, and Play still works. The probe's http policy is unchanged.
+
+### Fixed
+- A URL whose last path segment has a dot but no file extension (for example `https://host/spirit.v2`) is read as a directory (#58).
+- Refresh works again after a cancelled refresh, and the button is disabled while a refresh runs (#57).
+- Play no longer overwrites "Game is running" with "Launched" when the game starts while Play is still opening it (#61).
+- The first-launch hint is shown only when Play switches the game to a different server config, not on every launch (#64).
+- Checked, no change needed (#65): the game exiting a few seconds after launch against an unreachable server leaves the status at "Ready", never an error.
+
+### Changed
+- `CoreChecks` goes from 1268 to 1298 checks.
+
+### Known limitations
+- No postinstall script is needed: an app installed from a quarantined package carries no quarantine attribute (tested on macOS 26). The Open Anyway wording on macOS 14 and 15 is unchecked.
+- Still unsigned and not notarized (decision #151). Package follow-ups: #155, #156.
+- `latest.json` changes in the release PR and goes live on merge, so publish the release right after merging (tag workflow: #115). No minimum supported version yet (#114).
+- Client swap safety bugs (#125 and others) are not fixed; they are the next milestone.
+
 ## [0.8.0] - 2026-12-20
 
 ### Added
