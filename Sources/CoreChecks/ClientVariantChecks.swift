@@ -386,7 +386,79 @@ func runClientVariantChecks() async {
             let fm = FileManager.default
             check("swap: orphan stage folder swept", !fm.fileExists(atPath: stage.path))
             check("swap: empty undo folder swept", !fm.fileExists(atPath: undoEmpty.path))
-            check("swap: non-empty undo folder kept", fm.fileExists(atPath: undoFull.path))
+            check("swap: non-empty valid-named undo folder swept when no journal (#128)", !fm.fileExists(atPath: undoFull.path))
+        }
+        do { // #125 one swap at a time
+            func lockContents(_ b: GameBundle) -> Int32 {
+                let fd = open(b.root.appendingPathComponent("Contents").path, O_RDONLY | O_DIRECTORY)
+                _ = flock(fd, LOCK_EX | LOCK_NB)
+                return fd
+            }
+            let (b, st) = fresh()
+            let before = snapshot(b)
+            let held = lockContents(b)
+            expectSwap("lock: install with the lock held is busy", .busy) { try swapper(b, st).install(sha256: shaA) }
+            check("lock: busy install changes nothing", snapshot(b) == before && leftovers(b).isEmpty, "\(leftovers(b))")
+            close(held)
+            let (b2, st2) = fresh()
+            var crash = swapper(b2, st2); crash.abandonAfterRenames = 1
+            expectSwap("lock: crash setup", .io) { try crash.install(sha256: shaA) }
+            let journal = b2.root.appendingPathComponent("Contents/.sparklab-journal.json")
+            let held2 = lockContents(b2)
+            expectSwap("lock: recover with the lock held is busy", .busy) { try swapper(b2, st2).recoverIfNeeded() }
+            check("lock: busy recover leaves the journal", FileManager.default.fileExists(atPath: journal.path))
+            close(held2)
+            try? swapper(b2, st2).recoverIfNeeded()
+            check("lock: recover works once the lock is free", !FileManager.default.fileExists(atPath: journal.path))
+            do { // load while another launcher swaps shows the busy notice, not the reinstall message
+                let dir = tempDir()
+                let fixture = makeFixtureBundle("Busy.app", build: "2.95.0.5815")
+                let held = lockContents(fixture)
+                let m = await MainActor.run { () -> LauncherModel in
+                    let m = LauncherModel(directory: dir, isGameRunning: { _ in false }, prober: FakeProber())
+                    m.setBundleURL(fixture.root); m.load()
+                    return m
+                }
+                let status = await MainActor.run { m.status }
+                check("lock: load while busy shows the busy notice", status == StatusMessages.clientBusy, status.text)
+                close(held)
+            }
+            let gone = makeFixtureBundle("Gone.app", build: "2.95.0.5815")
+            try? FileManager.default.removeItem(at: gone.root.appendingPathComponent("Contents"))
+            check("lock: recover with no Contents folder is a no-op", (try? swapper(gone, st).recoverIfNeeded()) != nil)
+            let (b3, st3) = fresh()
+            var faulty = swapper(b3, st3); faulty.faultAfterRenames = 1
+            expectSwap("lock: faulting swap throws", .io) { try faulty.install(sha256: shaA) }
+            let probe = lockContents(b3)
+            check("lock: lock is released after a failed swap", flock(probe, LOCK_EX | LOCK_NB) == 0)
+            close(probe)
+            check("lock: install after the failed swap succeeds", (try? swapper(b3, st3).install(sha256: shaA)) != nil && ClientMarker.read(b3)?.zipSHA256 == shaA)
+        }
+        do { // #129 marker temp, #128 undo folders with and without a journal
+            let (b, st) = fresh()
+            let res = b.root.appendingPathComponent("Contents/Resources")
+            let tmp = res.appendingPathComponent(".sparklab-tmp-\(UUID().uuidString)")
+            try? Data("half".utf8).write(to: tmp)
+            try? swapper(b, st).recoverIfNeeded()
+            check("sweep: marker temp file in Resources removed (#129)", !FileManager.default.fileExists(atPath: tmp.path))
+            check("sweep: cake.cfg kept", FileManager.default.fileExists(atPath: res.appendingPathComponent("cake.cfg").path))
+            try? ClientMarker.write(ClientMarker(build: 5840, zipSHA256: shaA), to: b)
+            let tmp2 = res.appendingPathComponent(".sparklab-tmp-\(UUID().uuidString)")
+            try? Data("half".utf8).write(to: tmp2)
+            try? swapper(b, st).recoverIfNeeded()
+            check("sweep: marker kept, second temp file removed", ClientMarker.read(b)?.zipSHA256 == shaA && !FileManager.default.fileExists(atPath: tmp2.path))
+            try? ClientMarker.remove(from: b)
+            let odd = b.root.appendingPathComponent("Contents/.sparklab-undo-notauuid")
+            try? FileManager.default.createDirectory(at: odd, withIntermediateDirectories: true)
+            try? Data("keep".utf8).write(to: odd.appendingPathComponent("0"))
+            try? swapper(b, st).recoverIfNeeded()
+            check("sweep: undo folder without a valid UUID is left alone (#128)", FileManager.default.fileExists(atPath: odd.appendingPathComponent("0").path))
+            let (b2, st2) = fresh()
+            let before = snapshot(b2)
+            var s = swapper(b2, st2); s.abandonAfterRenames = 1
+            expectSwap("sweep: crash setup", .io) { try s.install(sha256: shaA) }
+            try? swapper(b2, st2).recoverIfNeeded()
+            check("sweep: with a journal, files are rolled back before folders go", snapshot(b2) == before && leftovers(b2).isEmpty, "\(leftovers(b2))")
         }
         do { // missing variant, hand-placed forbidden path, symlink target
             let (b, st) = fresh()

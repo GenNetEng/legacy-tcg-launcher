@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 
 public enum ClientSwapError: Error, Equatable, Sendable {
-    case gameRunning, missingVariant, originalsUnknown, journalUnreadable, io, verifyFailed
+    case gameRunning, missingVariant, originalsUnknown, journalUnreadable, io, verifyFailed, busy
 }
 
 /// Swaps a few files inside the game bundle for an approved server patch, or back to stock.
@@ -31,8 +31,12 @@ public struct ClientSwapper: Sendable {
 
     /// Capture stock files if needed (D2), swap the variant's files in, write the marker.
     public func install(sha256 sha: String) throws {
+        try withLock { fd in try installLocked(sha256: sha, fd: fd) }
+    }
+
+    private func installLocked(sha256 sha: String, fd: Int32) throws {
         guard !isGameRunning() else { throw ClientSwapError.gameRunning }
-        try recoverIfNeeded()
+        try recoverLocked(fd: fd)
         guard store.record(sha256: sha) != nil else { throw ClientSwapError.missingVariant }
         let files: [PatchFile]
         do { files = try store.patchFiles(sha256: sha) }
@@ -72,22 +76,41 @@ public struct ClientSwapper: Sendable {
             guard let old = store.record(sha256: oldMarker.zipSHA256),
                   newPaths.allSatisfy({ p in old.files.contains { $0.path == p } }) else { throw ClientSwapError.originalsUnknown }
         }
-        try perform(entries, marker: newMarker)
+        try perform(entries, marker: newMarker, fd: fd)
     }
 
     /// Put the stock files back and remove the marker. No marker means nothing to do.
     public func restoreOriginal() throws {
+        try withLock { fd in try restoreLocked(fd: fd) }
+    }
+
+    private func restoreLocked(fd: Int32) throws {
         guard !isGameRunning() else { throw ClientSwapError.gameRunning }
-        try recoverIfNeeded()
+        try recoverLocked(fd: fd)
         guard ClientMarker.read(bundle) != nil else { return }
         let originals: [OriginalFile]?
         do { originals = try store.originals(for: bundle) } catch { throw ClientSwapError.io }
         guard let originals else { throw ClientSwapError.originalsUnknown }
-        try perform(originals.map { SwapEntry(path: $0.path, data: $0.data, mode: $0.mode) }, marker: nil)
+        try perform(originals.map { SwapEntry(path: $0.path, data: $0.data, mode: $0.mode) }, marker: nil, fd: fd)
     }
 
     /// Roll back an interrupted swap and sweep leftovers. Throws `.journalUnreadable` for a journal it cannot trust.
     public func recoverIfNeeded() throws {
+        var st = stat()
+        if lstat(contentsURL.path, &st) != 0 && errno == ENOENT { return } // no game files, nothing to recover
+        try withLock { fd in try recoverLocked(fd: fd) }
+    }
+
+    /// Runs `body` with `Contents` open and exclusively locked, so two launchers never swap at once.
+    /// The lock belongs to the open file, so it is released on any exit, including a crash.
+    private func withLock<T>(_ body: (Int32) throws -> T) throws -> T {
+        let fd = try openContents()
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw errno == EWOULDBLOCK ? ClientSwapError.busy : ClientSwapError.io }
+        return try body(fd)
+    }
+
+    private func recoverLocked(fd: Int32) throws {
         let contents = contentsURL
         let journalURL = contents.appendingPathComponent(Self.journalName)
         var st = stat()
@@ -96,8 +119,6 @@ public struct ClientSwapper: Sendable {
             guard let data = readRegularFile(journalURL, maxBytes: 1 << 20),
                   let journal = try? JSONDecoder().decode(Journal.self, from: data), journal.isValid
             else { throw ClientSwapError.journalUnreadable }
-            let fd = try openContents()
-            defer { close(fd) }
             try rollback(journal, fd: fd)
         } else if errno != ENOENT {
             throw ClientSwapError.journalUnreadable
@@ -210,9 +231,7 @@ public struct ClientSwapper: Sendable {
         return records.first(where: matches)?.zipSHA256
     }
 
-    private func perform(_ entries: [SwapEntry], marker newMarker: ClientMarker?) throws {
-        let fd = try openContents()
-        defer { close(fd) }
+    private func perform(_ entries: [SwapEntry], marker newMarker: ClientMarker?, fd: Int32) throws {
         for e in entries { try checkTarget(fd, e.path, requireFile: true) }
         let id = UUID().uuidString
         var journal = Journal(previousMarker: ClientMarker.read(bundle), stageDir: ".sparklab-stage-\(id)", undoDir: ".sparklab-undo-\(id)", entries: [])
@@ -282,16 +301,23 @@ public struct ClientSwapper: Sendable {
         try? FileManager.default.removeItem(at: contentsURL.appendingPathComponent(j.undoDir))
     }
 
-    /// Without a journal: stage folders and temp files are junk; undo folders go only when empty.
+    /// Without a journal (the caller holds the lock, so no swap is running): stage folders and temp files are junk, and so
+    /// are undo folders named like ours (they hold the old files of a swap that already committed). Any other undo-named
+    /// folder goes only when empty.
     private func sweep() {
         let fm = FileManager.default
         for name in (try? fm.contentsOfDirectory(atPath: contentsURL.path)) ?? [] {
             let url = contentsURL.appendingPathComponent(name)
-            if name.hasPrefix(".sparklab-stage-") || name.hasPrefix(".sparklab-tmp-") {
+            if name.hasPrefix(".sparklab-stage-") || name.hasPrefix(".sparklab-tmp-") || Journal.isDirName(name, prefix: ".sparklab-undo-") {
                 try? fm.removeItem(at: url)
             } else if name.hasPrefix(".sparklab-undo-"), ((try? fm.contentsOfDirectory(atPath: url.path)) ?? ["x"]).isEmpty {
                 try? fm.removeItem(at: url)
             }
+        }
+        // An interrupted marker write leaves its temp file next to the marker.
+        let resources = contentsURL.appendingPathComponent("Resources")
+        for name in (try? fm.contentsOfDirectory(atPath: resources.path)) ?? [] where name.hasPrefix(".sparklab-tmp-") {
+            try? fm.removeItem(at: resources.appendingPathComponent(name))
         }
     }
 }
