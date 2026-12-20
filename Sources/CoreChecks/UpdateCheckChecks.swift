@@ -83,6 +83,9 @@ func runReleaseFeedChecks() {
     check("channels: rc user is moved to the final release", ver(file(entry("stable", "0.9.0"), entry("rc", "0.9.0-rc.3")), installed: "0.9.0-rc.1") == "0.9.0")
     check("channels: dev entry never shown to a stable build", ver(file(entry("dev", "0.9.0-dev.1")), installed: "0.8.0") == nil)
     check("channels: rc entry never shown to a stable build", ver(file(entry("rc", "0.9.0-rc.1")), installed: "0.8.0") == nil)
+    check("release(in:): reads one channel regardless of the installed version",
+          ReleaseFeed.release(in: all, channel: .rc)?.version.description == "0.9.0-rc.1" && ReleaseFeed.release(in: all, channel: .dev)?.version.description == "0.9.0-dev.4"
+          && ReleaseFeed.release(in: file(entry("stable", "0.8.0")), channel: .rc) == nil)
     check("channels: a bad entry does not hide a good one",
           ver(file(entry("stable", "0.8.0"), #""rc":{"version":"nope","url":"x"}"#), installed: "0.8.0-rc.1") == "0.8.0")
     check("channels: version listed under the wrong channel rejected", ver(latest("0.9.0-rc.1", channel: "stable")) == nil && ver(latest("0.9.0", channel: "rc"), installed: "0.8.0-rc.1") == nil)
@@ -115,8 +118,9 @@ func runReleaseFeedChecks() {
     let script = (try? String(contentsOfFile: "build-app.sh", encoding: .utf8)) ?? ""
     let appVersion = script.split(separator: "\n").first { $0.hasPrefix("VERSION=\"") }.flatMap { SemVer.parse(String($0.dropFirst(9).dropLast())) }
     let shipped = (try? Data(contentsOf: URL(fileURLWithPath: "latest.json"))) ?? Data()
-    check("latest.json in the repo: the channel of VERSION parses and equals it",
-          appVersion.flatMap { app in ReleaseFeed.latest(from: shipped, installed: app) }.map { $0.version } == appVersion)
+    // VERSION may be an rc or dev build: only the entry of VERSION's own channel has to equal it; the other channels name other releases.
+    check("latest.json in the repo: VERSION's own channel entry equals VERSION",
+          appVersion.flatMap { app in ReleaseFeed.release(in: shipped, channel: UpdateChannel.of(app)) }.map { $0.version } == appVersion)
 }
 
 // MARK: item 3 checker

@@ -43,6 +43,12 @@ public enum ReleaseFeed {
         return Release(version: version, url: url)
     }
 
+    /// The valid entry of one channel, whatever the installed version (used by release checks).
+    public static func release(in data: Data, channel: UpdateChannel) -> Release? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return entry(object[channel.rawValue], channel: channel)
+    }
+
     /// The highest valid release among the channels `installed` follows. A bad entry is skipped without hiding the others.
     public static func latest(from data: Data, installed: SemVer) -> Release? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }

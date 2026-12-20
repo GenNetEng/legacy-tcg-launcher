@@ -1,6 +1,6 @@
 # Releasing
 
-1. In the release PR, bump `VERSION` in `build-app.sh` **and** the matching channel in `latest.json` to the same version (the link is `https://github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v<version>`). Update `CHANGELOG.md`. A check fails if the two disagree. (A script to do both is planned.)
+1. In the release PR, bump `VERSION` in `build-app.sh` **and** the entry for `VERSION`'s channel in `latest.json` to the same version (an rc build updates `rc`, a dev build `dev`, a final release `stable`; the other channels keep naming their own releases, so `latest.json` as a whole does not always equal `VERSION`) (the link is `https://github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v<version>`). Update `CHANGELOG.md`. A check fails if that entry and `VERSION` disagree. (A script to do both is planned.)
 2. Merge the release PR, then right away: `./build-app.sh && ./package-release.sh`, tag `v<version>` and publish the release with the zip and its `.sha256`.
 
 `latest.json` is live on `main` the moment the PR merges, so until the release is published a launcher on an older version shows the banner and **View release** leads to a page that does not exist yet. Publish promptly after the merge.
