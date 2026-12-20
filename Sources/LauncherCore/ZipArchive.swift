@@ -63,6 +63,17 @@ public struct ZipArchive: Sendable {
             pos += 46 + nlen + xlen + clen
             guard pos <= Int(cdOff) + Int(cdSize) else { throw ZipError.malformed }
         }
+        // Each entry's local record (header, name, extra, data) must lie inside the file before the central directory
+        // and must not overlap another's: two entries sharing bytes is never a legitimate archive (#139).
+        var spans: [(start: Int, end: Int)] = []
+        for e in list {
+            guard e.offset >= 0, e.offset + 30 <= Int(cdOff), try u32(e.offset) == 0x04034b50 else { throw ZipError.malformed }
+            let end = e.offset + 30 + (try u16(e.offset + 26)) + (try u16(e.offset + 28)) + e.compressedSize
+            guard end <= Int(cdOff) else { throw ZipError.malformed }
+            spans.append((e.offset, end))
+        }
+        spans.sort { $0.start < $1.start }
+        for (a, b) in zip(spans, spans.dropFirst()) where b.start < a.end { throw ZipError.malformed }
         entries = list
         data = d
     }
@@ -100,14 +111,36 @@ public struct ZipArchive: Sendable {
         return Data(out[0..<size])
     }
 
+    /// CRC-32 (IEEE), slicing-by-8 over an unsafe buffer: the plain byte loop was slow on a 40 MiB archive in debug builds (#137).
     public static func crc32(_ data: Data) -> UInt32 {
         var c: UInt32 = 0xffff_ffff
-        for b in data { c = table[Int((c ^ UInt32(b)) & 0xff)] ^ (c >> 8) }
+        data.withUnsafeBytes { raw in
+            let p = raw.bindMemory(to: UInt8.self)
+            let n = p.count
+            var i = 0
+            tables.withUnsafeBufferPointer { t in
+                while i + 8 <= n {
+                    let lo = c ^ (UInt32(p[i]) | UInt32(p[i + 1]) << 8 | UInt32(p[i + 2]) << 16 | UInt32(p[i + 3]) << 24)
+                    c = t[7 * 256 + Int(lo & 0xff)] ^ t[6 * 256 + Int((lo >> 8) & 0xff)]
+                        ^ t[5 * 256 + Int((lo >> 16) & 0xff)] ^ t[4 * 256 + Int(lo >> 24)]
+                        ^ t[3 * 256 + Int(p[i + 4])] ^ t[2 * 256 + Int(p[i + 5])]
+                        ^ t[1 * 256 + Int(p[i + 6])] ^ t[Int(p[i + 7])]
+                    i += 8
+                }
+                while i < n { c = t[Int((c ^ UInt32(p[i])) & 0xff)] ^ (c >> 8); i += 1 }
+            }
+        }
         return ~c
     }
-    private static let table: [UInt32] = (0..<256).map { i -> UInt32 in
-        var c = UInt32(i)
-        for _ in 0..<8 { c = (c & 1) == 1 ? 0xedb8_8320 ^ (c >> 1) : c >> 1 }
-        return c
-    }
+    /// Eight 256-entry tables laid out one after the other: table k maps a byte that is k positions further from the end.
+    private static let tables: [UInt32] = {
+        var t = [UInt32](repeating: 0, count: 8 * 256)
+        for i in 0..<256 {
+            var c = UInt32(i)
+            for _ in 0..<8 { c = (c & 1) == 1 ? 0xedb8_8320 ^ (c >> 1) : c >> 1 }
+            t[i] = c
+        }
+        for i in 0..<256 { for k in 1..<8 { let prev = t[(k - 1) * 256 + i]; t[k * 256 + i] = t[Int(prev & 0xff)] ^ (prev >> 8) } }
+        return t
+    }()
 }

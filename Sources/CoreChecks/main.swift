@@ -520,6 +520,8 @@ await runClientPatchSheetChecks()
 runClientPatchStatusChecks()
 await runUpdateCheckChecks()
 runBumpVersionChecks()
+runZipReaderChecks()
+runRealZipChecks()
 await runRealBundleChecks()
 
 print("\n\(passes) passed, \(failures) failed")

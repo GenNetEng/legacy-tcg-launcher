@@ -49,7 +49,7 @@ func runClientVariantChecks() async {
     expectZipError("zip: directory past end rejected", patched(eocdAt + 16, [0xf0, 0xff, 0, 0]))
     expectZipError("zip: comment length mismatch rejected", patched(eocdAt + 20, [5, 0]))
     expectZipError("zip: entries-on-disk differs from total rejected", patched(eocdAt + 8, [1, 0]))
-    if let z = try? ZipArchive(data: patched(cdAt + 42, [0xf0, 0xff, 0, 0])), z.entries.count > 0 { check("zip: local offset past end rejected on read", (try? z.read(z.entries[0])) == nil) }
+    expectZipError("zip: local offset past end rejected at open", patched(cdAt + 42, [0xf0, 0xff, 0, 0]))
     var tooMany = ZipLimits(); tooMany.maxEntries = 1
     expectZipError("zip: entry-count limit", zip, limits: tooMany)
     var small = ZipLimits(); small.maxArchiveBytes = 10
