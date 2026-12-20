@@ -334,11 +334,7 @@ func runClientVariantChecks() async {
             let before = snapshot(b)
             expectSwap("swap: running game refused", .gameRunning) { try swapper(b, st, running: { true }).install(sha256: shaA) }
             check("swap: running game changes nothing", snapshot(b) == before)
-            // flips to running between staging and first rename
-            let calls = NSLock(); nonisolated(unsafe) var n = 0
-            let flip: @Sendable () -> Bool = { calls.lock(); defer { calls.unlock() }; n += 1; return n >= 2 }
-            expectSwap("swap: running flip before first rename refused", .gameRunning) { try swapper(b, st, running: flip).install(sha256: shaA) }
-            check("swap: flip changes nothing and cleans up", snapshot(b) == before && leftovers(b).isEmpty, "\(leftovers(b))")
+            // the flip between staging and the first rename is checked by behavior in the #143 block below
         }
         do { // rollback on fault
             let (b, st) = fresh()
@@ -559,6 +555,70 @@ func runClientVariantChecks() async {
             expectSwap("swap: game started after the first file moved is refused", .gameRunning) { try swapper(b, st, running: flip).install(sha256: shaA) }
             check("swap: mid-swap start rolls everything back", snapshot(b) == before && ClientMarker.read(b) == nil && leftovers(b).isEmpty, "\(leftovers(b))")
         }
+        do { // #168: a deleted patch file under a matching marker is reinstalled
+            let dllRel = hDLL
+            let (b, st) = fresh()
+            try? swapper(b, st).install(sha256: shaA)
+            let dll = b.root.appendingPathComponent("Contents/" + dllRel)
+            try? FileManager.default.removeItem(at: dll)
+            do { try swapper(b, st).install(sha256: shaA); check("swap: deleted patch file is reinstalled", true) }
+            catch { check("swap: deleted patch file is reinstalled", false, "\(error)") }
+            check("swap: reinstalled file has the variant's bytes and mode", fileData(b, dllRel) == Data("A-dll".utf8) && mode(dll) == 0o644
+                  && ClientMarker.read(b) == ClientMarker(build: 5840, zipSHA256: shaA) && leftovers(b).isEmpty, "\(leftovers(b))")
+            check("swap: reinstall keeps the stock copies", ((try? st.originals(for: b)) ?? nil)?.first { $0.path == dllRel }?.data == Data("stock-dll".utf8))
+
+            // game running: refused, and no empty file is left behind
+            try? FileManager.default.removeItem(at: dll)
+            let before = snapshot(b)
+            expectSwap("swap: deleted file with the game running refused", .gameRunning) { try swapper(b, st, running: { true }).install(sha256: shaA) }
+            check("swap: refused reinstall creates nothing", snapshot(b) == before && !FileManager.default.fileExists(atPath: dll.path))
+
+            // whole folder deleted: still refused, not recreated
+            let managed = dll.deletingLastPathComponent()
+            try? FileManager.default.removeItem(at: managed)
+            expectSwap("swap: deleted folder is refused", .io) { try swapper(b, st).install(sha256: shaA) }
+            check("swap: deleted folder is not recreated", !FileManager.default.fileExists(atPath: managed.path) && leftovers(b).isEmpty, "\(leftovers(b))")
+            try? FileManager.default.createDirectory(at: managed, withIntermediateDirectories: true)
+
+            // fault after the first rename: rolled back, and the next install still succeeds
+            var s = swapper(b, st); s.faultAfterRenames = 1
+            expectSwap("swap: fault during a reinstall of a deleted file", .io) { try s.install(sha256: shaA) }
+            check("swap: faulted reinstall leaves no journal or folders", leftovers(b).isEmpty, "\(leftovers(b))")
+            do { try swapper(b, st).install(sha256: shaA); check("swap: next install repairs after a faulted reinstall", fileData(b, dllRel) == Data("A-dll".utf8) && fileData(b, "MacOS/x") == Data("A-exe".utf8)) }
+            catch { check("swap: next install repairs after a faulted reinstall", false, "\(error)") }
+
+            // a symlink where the file was is still refused
+            let outside = FileManager.default.temporaryDirectory.appendingPathComponent("cv-link-\(UUID().uuidString)")
+            try? Data("outside".utf8).write(to: outside)
+            try? FileManager.default.removeItem(at: dll)
+            try? FileManager.default.createSymbolicLink(at: dll, withDestinationURL: outside)
+            expectSwap("swap: a symlink in place of the file is refused", .io) { try swapper(b, st).install(sha256: shaA) }
+            check("swap: symlink target untouched", (try? Data(contentsOf: outside)) == Data("outside".utf8))
+        }
+        do { // #143: the game starts after staging and before the first rename
+            let (b, st) = fresh()
+            let before = snapshot(b)
+            let flag = NSLock(); nonisolated(unsafe) var running = false
+            var s = swapper(b, st, running: { flag.lock(); defer { flag.unlock() }; return running })
+            s.afterStage = { flag.lock(); running = true; flag.unlock() }
+            expectSwap("swap: game started after staging is refused", .gameRunning) { try s.install(sha256: shaA) }
+            check("swap: game started after staging leaves the bundle byte-identical, no leftovers", snapshot(b) == before && ClientMarker.read(b) == nil && leftovers(b).isEmpty, "\(leftovers(b))")
+        }
+        do { // #142: restore puts back the mode of every patch file, not only MacOS/x
+            let (b, st) = fresh()
+            let dll = b.root.appendingPathComponent("Contents/" + hDLL), exe = b.root.appendingPathComponent("Contents/MacOS/x")
+            try? FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: dll.path)
+            try? swapper(b, st).install(sha256: shaA)
+            try? swapper(b, st).restoreOriginal()
+            check("swap: restore keeps the original mode of every patch file", mode(dll) == 0o640 && mode(exe) == 0o755, "\(String(describing: mode(dll))) \(String(describing: mode(exe)))")
+        }
+        do { // #136: the test hooks are not public API
+            let src = (try? String(contentsOfFile: "Sources/LauncherCore/ClientSwapper.swift", encoding: .utf8)) ?? ""
+            let publicHooks = ["faultAfterRenames", "abandonAfterRenames", "abandonAfterMarker", "afterWalk"].filter { h in
+                src.split(separator: "\n").contains { $0.contains("public var \(h)") }
+            }
+            check("swap: no test hook is declared public", !src.isEmpty && publicHooks.isEmpty, "\(publicHooks)")
+        }
         do { // D2: bundle already patched, no marker
             let (b, st0) = fresh()
             try? swapper(b, st0).install(sha256: shaA)
@@ -713,6 +773,28 @@ func runClientVariantChecks() async {
             var intactRunningOK = true
             do { _ = try running.prepare(for: boundP) } catch { intactRunningOK = false }
             check("verify: intact files while game runs still pass", intactRunningOK)
+        }
+        do { // #168 at Play level: a deleted patch file is repaired
+            let (b, st, op) = rigL()
+            let (g, _) = launcherFor(b, st, op)
+            _ = try? await g.play(boundP)
+            try? FileManager.default.removeItem(at: b.root.appendingPathComponent("Contents/Resources/Data/Managed/core.dll"))
+            let err = await playError(g, boundP)
+            check("play-client: Play repairs a deleted patch file", err == nil && fileData(b, "Resources/Data/Managed/core.dll") == Data("A-dll".utf8), "\(String(describing: err))")
+        }
+        do { // #141: an unreadable journal is seen at Play level
+            let (b, st, op) = rigL()
+            let journal = b.root.appendingPathComponent("Contents/.sparklab-journal.json")
+            try? Data("garbage".utf8).write(to: journal)
+            let before = snapshot(b)
+            let (g, _) = launcherFor(b, st, op)
+            let err = await playError(g, boundP)
+            var isJournal = false
+            if case .clientSwapFailed(.journalUnreadable)? = err { isJournal = true }
+            check("play-client: unreadable journal stops Play with journalUnreadable", isJournal, "\(String(describing: err))")
+            check("play-client: unreadable journal launches nothing and leaves everything in place",
+                  op.opened.isEmpty && FileManager.default.fileExists(atPath: journal.path) && snapshot(b) == before)
+            check("play-client: the message for it tells the user to reinstall", StatusMessages.launch(.clientSwapFailed(.journalUnreadable)).text.contains("Reinstall the game"))
         }
         do { // unbound profile on a clean bundle: nothing changes
             let (b, st, op) = rigL()

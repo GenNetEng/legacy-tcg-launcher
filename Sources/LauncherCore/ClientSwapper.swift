@@ -17,12 +17,14 @@ public struct ClientSwapper: Sendable {
 
     /// Test seams: throw after N file swaps and roll back (`faultAfterRenames`), or throw without rolling
     /// back to simulate a crash (`abandonAfterRenames`, `abandonAfterMarker`).
-    public var faultAfterRenames: Int?
-    public var abandonAfterRenames: Int?
-    public var abandonAfterMarker = false
+    package var faultAfterRenames: Int?
+    package var abandonAfterRenames: Int?
+    package var abandonAfterMarker = false
     /// Runs with the target's path after it was checked and right before its rename pair (#127): lets a check
     /// swap a folder for a symlink in that window.
-    public var afterWalk: (@Sendable (String) -> Void)?
+    package var afterWalk: (@Sendable (String) -> Void)?
+    /// Runs once the stage files and the journal are written, before the first rename (#143).
+    package var afterStage: (@Sendable () -> Void)?
 
     public init(bundle: GameBundle, store: ClientVariantStore, isGameRunning: (@Sendable () -> Bool)? = nil) {
         self.bundle = bundle
@@ -58,7 +60,7 @@ public struct ClientSwapper: Sendable {
         let newMarker = ClientMarker(build: store.record(sha256: sha)?.build ?? 1, zipSHA256: sha)
         let newPaths = files.map(\.path)
         // Refuse a symlinked folder before anything is captured or changed (#127).
-        for p in newPaths { close(try openParent(fd, p, requireFile: true).dir) }
+        for p in newPaths { close(try openParent(fd, p, requireFile: oldMarker?.zipSHA256 != sha).dir) }
 
         let originals: [OriginalFile]?
         do { originals = try store.originals(for: bundle) } catch { throw ClientSwapError.io }
@@ -97,7 +99,8 @@ public struct ClientSwapper: Sendable {
                   newPaths.allSatisfy({ p in old.files.contains { $0.path == p } }),
                   old.files.allSatisfy({ f in newPaths.contains(f.path) }) else { throw ClientSwapError.originalsUnknown }
         }
-        try perform(entries, marker: newMarker, fd: fd)
+        // A patch file deleted under a marker that already names this variant is recreated by the reinstall (#168).
+        try perform(entries, marker: newMarker, fd: fd, allowMissing: oldMarker?.zipSHA256 == sha)
     }
 
     /// Put the stock files back and remove the marker. No marker means nothing to do.
@@ -279,11 +282,27 @@ public struct ClientSwapper: Sendable {
         return records.first(where: matchesBundle)?.zipSHA256
     }
 
-    private func perform(_ entries: [SwapEntry], marker newMarker: ClientMarker?, fd: Int32) throws {
+    private func perform(_ entries: [SwapEntry], marker newMarker: ClientMarker?, fd: Int32, allowMissing: Bool = false) throws {
         // Walk every target once; these folder fds stay open, so the rename and the verify act on the folders that were checked.
         var parents: [(dir: Int32, leaf: String)] = []
         defer { for p in parents { close(p.dir) } }
-        for e in entries { parents.append(try openParent(fd, e.path, requireFile: true)) }
+        var missing: [(dir: Int32, leaf: String)] = []
+        for e in entries {
+            let p = try openParent(fd, e.path, requireFile: !allowMissing)
+            parents.append(p)
+            guard allowMissing else { continue }
+            var st = stat()
+            if fstatat(p.dir, p.leaf, &st, AT_SYMLINK_NOFOLLOW) == 0 { guard (st.st_mode & S_IFMT) == S_IFREG else { throw ClientSwapError.io } }
+            else if errno == ENOENT { missing.append(p) }
+            else { throw ClientSwapError.io }
+        }
+        // Every folder checked out: now give each deleted file an empty stand-in, so the swap below is an ordinary one
+        // (the journal and rollback keep their format; a failed reinstall leaves the empty file, and the next Play repairs it).
+        for p in missing {
+            let f = openat(p.dir, p.leaf, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+            guard f >= 0 else { throw ClientSwapError.io }
+            close(f)
+        }
         let id = UUID().uuidString
         var journal = Journal(previousMarker: ClientMarker.read(bundle), stageDir: ".sparklab-stage-\(id)", undoDir: ".sparklab-undo-\(id)", entries: [])
         var journalWritten = false
@@ -296,6 +315,7 @@ public struct ClientSwapper: Sendable {
             }
             try writeJournal(journal, fd: fd)
             journalWritten = true
+            afterStage?()
             var done = 0
             for (je, parent) in zip(journal.entries, parents) {
                 // The game may start while files are moving (#126): check again before every file, roll back if it did.
