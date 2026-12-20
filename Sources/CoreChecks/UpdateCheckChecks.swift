@@ -91,13 +91,13 @@ func runReleaseFeedChecks() {
                       ("trailing path", "/tag/v9.0.0/../../../x"), ("query", "/tag/v9.0.0?next=evil"), ("fragment", "/tag/v9.0.0#x")] {
         check("latest.json: rejects url with \(name)", ver(latest("9.0.0", url: repoReleases + u)) == nil)
     }
-    // The file shipped in the repo must itself be valid and never ahead of the app's own version.
+    // The file shipped in the repo must itself be valid and move together with the app's version (both change in the release PR).
     let shipped = (try? Data(contentsOf: URL(fileURLWithPath: "latest.json"))) ?? Data()
     let script = (try? String(contentsOfFile: "build-app.sh", encoding: .utf8)) ?? ""
     let appVersion = script.split(separator: "\n").first { $0.hasPrefix("VERSION=\"") }.flatMap { SemVer.parse(String($0.dropFirst(9).dropLast())) }
     check("latest.json in the repo parses", ReleaseFeed.latest(from: shipped) != nil)
-    check("latest.json in the repo is not ahead of build-app.sh VERSION",
-          ReleaseFeed.latest(from: shipped).map { l in appVersion.map { l.version <= $0 } ?? false } ?? false)
+    check("latest.json in the repo equals build-app.sh VERSION",
+          ReleaseFeed.latest(from: shipped).map { l in appVersion.map { l.version == $0 } ?? false } ?? false)
 }
 
 // MARK: item 3 checker
