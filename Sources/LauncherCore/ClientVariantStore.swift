@@ -76,6 +76,12 @@ public struct ClientVariantStore: Sendable {
         return rec
     }
 
+    /// Deletes one variant folder. Never touches the originals. A missing variant is not an error.
+    public func remove(sha256 sha: String) throws {
+        let dir = try variantDir(sha)
+        do { try FileManager.default.removeItem(at: dir) } catch CocoaError.fileNoSuchFile { return } catch { throw VariantStoreError.io }
+    }
+
     public func record(sha256 sha: String) -> VariantRecord? {
         guard let dir = try? variantDir(sha), let data = readRegularFile(dir.appendingPathComponent("variant.json"), maxBytes: 1 << 20) else { return nil }
         let dec = JSONDecoder()

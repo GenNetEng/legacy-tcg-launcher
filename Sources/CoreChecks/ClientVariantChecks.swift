@@ -169,6 +169,16 @@ func runClientVariantChecks() async {
     _ = await expectFetch("fetch: redirect to other host rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .reply(status: 200, body: "x", finalURL: URL(string: "https://evil.example.net/z.zip")!)], .hostMismatch)
     _ = await expectFetch("fetch: redirect to other port rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .reply(status: 200, body: "x", finalURL: URL(string: "https://assets.example.org:8443/z.zip")!)], .hostMismatch)
 
+    // #134: the manifest response's own finalURL gets the zip's rule
+    do {
+        let routes: [String: FakeProbeTransport.Route] = ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL), finalURL: URL(string: "https://evil.example.net/patch/manifest.json")!),
+                                                          "/patch/5840/mac-repair.zip": .rawReply(status: 200, body: goodZip)]
+        let t = await expectFetch("fetch: manifest answered from another host rejected", routes, .hostMismatch)
+        check("fetch: manifest from another host makes no zip request", t.requested.count == 1, "\(t.requested)")
+        _ = await expectFetch("fetch: manifest answered from another port rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL), finalURL: URL(string: "https://assets.example.org:8443/patch/manifest.json")!)], .hostMismatch)
+        _ = await expectFetch("fetch: manifest answered over http rejected", ["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL), finalURL: URL(string: "http://assets.example.org/patch/manifest.json")!)], .hostMismatch)
+    }
+
     // MARK: Task 4 store and marker
     do {
         let (r, _) = await fetch(["/patch/manifest.json": .reply(status: 200, body: manifest(zipURL)), "/patch/5840/mac-repair.zip": .rawReply(status: 200, body: goodZip)])

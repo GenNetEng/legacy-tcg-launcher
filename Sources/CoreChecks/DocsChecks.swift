@@ -58,6 +58,11 @@ func runDocsChecks() {
     check("docs: guide explains the Desktop-folder prompt is not part of the feature", guide.contains("Desktop folder") && guide.contains("not part of client patching"))
     check("docs: guide never tells the owner to reset the client update in game", !guide.lowercased().contains("reset client update"))
     check("docs: no doc names GenNetEng as an author", !(readme + guide).localizedCaseInsensitiveContains("by GenNetEng"))
+    // 0.10.0 (#135, #126): the build is the server's label; a game started mid-swap is a residual window.
+    check("docs: guide says the build shown is the server's own label and the hash identifies a patch",
+          guide.contains("server's own label") && guide.contains("SHA-256 identifies"))
+    check("docs: guide names the residual window of a game starting mid-swap",
+          guide.contains("starts while") && guide.contains("being swapped"))
 }
 
 /// MVP 0.9.0 installer plan item 4 (#150): docs lead with the package, say how to uninstall and where data lives,
