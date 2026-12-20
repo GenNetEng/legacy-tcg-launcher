@@ -159,7 +159,8 @@ public enum VersionBump {
 public enum BumpCommand {
     public static let usage = "usage: swift run BumpVersion <dev|rc|stable> [--dry-run]"
 
-    public static func run(arguments: [String], directory: String) -> (status: Int32, output: String) {
+    public static func run(arguments: [String], directory: String,
+                           replace: (URL, URL) throws -> Void = { try FileManager.default.replaceItemAt($0, withItemAt: $1); () }) -> (status: Int32, output: String) {
         var type: BumpType?
         var dryRun = false
         for arg in arguments {
@@ -183,7 +184,7 @@ public enum BumpCommand {
         lines += plan.feedChanges.map { "latest.json: " + $0 }
         if dryRun {
             lines.append("dry run: nothing written")
-        } else if let failure = write(script: plan.script, to: scriptPath, original: script, feed: plan.feed, to: feedPath) {
+        } else if let failure = write(script: plan.script, to: scriptPath, original: script, feed: plan.feed, to: feedPath, replace: replace) {
             return (1, "error: \(failure)")
         }
         lines.append("tag: \(plan.tag)")
@@ -191,7 +192,8 @@ public enum BumpCommand {
     }
 
     /// Both new files go to temp files first, so a failure there changes nothing. Then each is swapped in; if the second swap fails the first is put back.
-    private static func write(script: String, to scriptPath: String, original: String, feed: String, to feedPath: String) -> String? {
+    private static func write(script: String, to scriptPath: String, original: String, feed: String, to feedPath: String,
+                              replace: (URL, URL) throws -> Void) -> String? {
         let fm = FileManager.default
         let scriptTmp = scriptPath + ".bump-tmp", feedTmp = feedPath + ".bump-tmp"
         defer { try? fm.removeItem(atPath: scriptTmp); try? fm.removeItem(atPath: feedTmp) }
@@ -206,10 +208,10 @@ public enum BumpCommand {
             }
         } catch { return "cannot write temporary files next to the originals, nothing changed (\(error.localizedDescription))" }
         do {
-            _ = try fm.replaceItemAt(URL(fileURLWithPath: scriptPath), withItemAt: URL(fileURLWithPath: scriptTmp))
+            try replace(URL(fileURLWithPath: scriptPath), URL(fileURLWithPath: scriptTmp))
         } catch { return "cannot replace build-app.sh, nothing changed (\(error.localizedDescription))" }
         do {
-            _ = try fm.replaceItemAt(URL(fileURLWithPath: feedPath), withItemAt: URL(fileURLWithPath: feedTmp))
+            try replace(URL(fileURLWithPath: feedPath), URL(fileURLWithPath: feedTmp))
         } catch {
             let restored = (try? original.write(toFile: scriptPath, atomically: true, encoding: .utf8)) != nil
             return "cannot replace latest.json (\(error.localizedDescription)); build-app.sh " + (restored ? "restored" : "NOT restored: fix VERSION by hand")

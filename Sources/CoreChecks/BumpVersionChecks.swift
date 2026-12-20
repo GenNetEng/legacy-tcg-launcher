@@ -164,7 +164,7 @@ func runBumpVersionChecks() {
           && files(d2) == (bumpScript("0.8.0"), startFeed))
     check("bump command: usage text names the three types", BumpCommand.run(arguments: [], directory: d2).output.contains("dev|rc|stable"))
 
-    // A feed write that fails must not leave the script half bumped: a read-only latest.json.
+    // Temp files cannot be created (read-only directory): nothing changes.
     let d6 = setup(version: "0.8.0", feed: startFeed)
     let feedPath = d6 + "/latest.json"
     try? FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: feedPath)
@@ -174,7 +174,19 @@ func runBumpVersionChecks() {
     check("bump command: a failed write exits non-zero and leaves both files as they were",
           locked.status == 1 && files(d6) == (bumpScript("0.8.0"), startFeed), locked.output)
 
-    for d in [d1, d2, d3, d4, d5, d6] { try? FileManager.default.removeItem(atPath: d) }
+    // The second swap failing after the first succeeded: build-app.sh must be put back.
+    struct SwapFailed: Error {}
+    let d7 = setup(version: "0.8.0", feed: startFeed)
+    var swaps = 0
+    let half = BumpCommand.run(arguments: ["dev"], directory: d7) { target, tmp in
+        swaps += 1
+        if swaps == 2 { throw SwapFailed() }
+        _ = try FileManager.default.replaceItemAt(target, withItemAt: tmp)
+    }
+    check("bump command: second swap failing restores build-app.sh and reports it",
+          half.status == 1 && swaps == 2 && files(d7) == (bumpScript("0.8.0"), startFeed) && half.output.contains("restored"), half.output)
+
+    for d in [d1, d2, d3, d4, d5, d6, d7] { try? FileManager.default.removeItem(atPath: d) }
 
     // 18 + the shipped files: the repo's own files must be bumpable, and the docs name the tool.
     let shippedScript = read("build-app.sh") ?? ""
