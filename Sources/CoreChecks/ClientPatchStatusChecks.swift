@@ -2,7 +2,7 @@ import Foundation
 import LauncherCore
 
 func runClientPatchStatusChecks() {
-    let all: [ClientSwapError] = [.gameRunning, .verifyFailed, .missingVariant, .io, .originalsUnknown, .journalUnreadable]
+    let all: [ClientSwapError] = [.gameRunning, .verifyFailed, .missingVariant, .io, .originalsUnknown, .journalUnreadable, .busy]
     var texts = Set<String>()
     for e in all {
         let s = StatusMessages.launch(.clientSwapFailed(e))
@@ -18,5 +18,6 @@ func runClientPatchStatusChecks() {
     for e in [ClientSwapError.originalsUnknown, .journalUnreadable] {
         check("status swap: \(e) tells the owner to reinstall", StatusMessages.launch(.clientSwapFailed(e)).text.contains("Reinstall the game"))
     }
+    check("status swap: busy says another copy is working and nothing was launched", StatusMessages.launch(.clientSwapFailed(.busy)).text == "Another copy of the launcher is changing the game files. Nothing was launched. Try again in a moment.")
     check("status recovery: copy", StatusMessages.clientRecoveryFailed.text == "An interrupted game client change couldn't be undone. Reinstall the game to get its stock files back." && StatusMessages.clientRecoveryFailed.kind == .error)
 }

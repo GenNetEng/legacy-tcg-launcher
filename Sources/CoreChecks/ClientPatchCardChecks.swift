@@ -60,6 +60,7 @@ func runClientPatchCardChecks() {
         (.io, "Couldn't change the game files (I/O error). The original files were restored.", true),
         (.originalsUnknown, "Original game files were not saved, so the patch can't be undone here. Reinstall the game to get them.", false),
         (.journalUnreadable, "An interrupted client change couldn't be undone. Reinstall the game to get the stock files back.", false),
+        (.busy, "Another copy of the launcher is changing the game files. Try again in a moment.", true),
     ]
     for (err, text, retry) in errors {
         let e = card(error: err)

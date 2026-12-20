@@ -132,6 +132,7 @@ public final class LauncherModel {
     private func recoverClient() {
         guard let bundle, !gameRunning else { return }
         do { try ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { [isGameRunning] in isGameRunning(bundle) }).recoverIfNeeded() }
+        catch ClientSwapError.busy { status = StatusMessages.clientBusy }
         catch { status = StatusMessages.clientRecoveryFailed }
         readInstalledBuild()
     }

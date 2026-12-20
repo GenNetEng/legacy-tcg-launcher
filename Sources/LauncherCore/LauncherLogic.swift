@@ -103,6 +103,7 @@ public enum StatusMessages {
     public static let idle = Status(text: "Ready. \(hint)", kind: .info)
     public static let gameRunning = Status(text: "Game is running. Quit it to switch profiles.", kind: .info)
 
+    public static let clientBusy = Status(text: "Another copy of the launcher is changing the game files. Try again in a moment.", kind: .info)
     public static let clientRecoveryFailed = Status(text: "An interrupted game client change couldn't be undone. Reinstall the game to get its stock files back.", kind: .error)
 
     public static func launched(_ name: String, firstLaunchHint: Bool = true) -> Status {
@@ -134,6 +135,8 @@ public enum StatusMessages {
                 return Status(text: "The original game files weren't saved, so the client patch can't be undone here. Reinstall the game to get them. Nothing was launched.", kind: .error)
             case .journalUnreadable:
                 return Status(text: "An interrupted client change couldn't be read. Reinstall the game to get the stock files back. Nothing was launched.", kind: .error)
+            case .busy:
+                return Status(text: "Another copy of the launcher is changing the game files. Nothing was launched. Try again in a moment.", kind: .error)
             }
         }
     }

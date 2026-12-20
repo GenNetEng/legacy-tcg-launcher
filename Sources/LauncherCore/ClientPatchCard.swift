@@ -105,6 +105,7 @@ public struct ClientPatchCard: Equatable, Sendable {
         case .io: return ("Couldn't change the game files (I/O error). The original files were restored.", true)
         case .originalsUnknown: return ("Original game files were not saved, so the patch can't be undone here. Reinstall the game to get them.", false)
         case .journalUnreadable: return ("An interrupted client change couldn't be undone. Reinstall the game to get the stock files back.", false)
+        case .busy: return ("Another copy of the launcher is changing the game files. Try again in a moment.", true)
         }
     }
 }
