@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.10.0] - 2026-12-20
+
+### Fixed
+- Client swap safety (#125 to #132, #134, #149), from the review of client patching:
+  - Two launcher instances can no longer change the game files at once; the second shows "another launcher is changing the game files" (#125). Leftover marker temp files and undo folders from a crash are swept (#129, #128).
+  - Play checks the patch files against the marker instead of trusting it; a changed file is reinstalled, intact files launch without the stored zip (#130). Switching variants with unknown originals, and saving patched files as stock, are refused (#131, #132).
+  - The folder walk uses `openat(O_NOFOLLOW)` and renames through held folder handles; a symlinked folder inside the game is refused (#127). The game-running check repeats before each file and rolls back if the game started (#126).
+  - A manifest response from another origin is refused, like the zip's (#134). A failed Apply no longer leaves its variant in the store (#149).
+
+### Changed
+- User guide: the build shown for a patch is the server's own label and the SHA-256 identifies the patch (#135, won't fix); one remaining window, a game starting mid-swap, is named.
+- `CoreChecks` goes from 1298 to 1353 checks.
+
+### Known limitations
+- A game started during the few file renames cannot be stopped.
+- The real-bundle check (test 18) needs a real game copy and patch zip and was not run. Nothing was hand-tested in the packaged app.
+- Open: a deleted patch file under a matching marker fails Play with a generic error (#168); Play hashes every patch file on each launch (#169); the install blocks Play when original files are unknown (#133).
+
 ## [0.9.0] - 2026-12-20
 
 ### Added
