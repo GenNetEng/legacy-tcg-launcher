@@ -17,7 +17,7 @@ public struct PatchFetcher: Sendable {
 
     /// A response must come from the server's own https origin, with no userinfo, after any redirects.
     private static func sameOrigin(_ u: URL, base: URL, host: String) -> Bool {
-        u.scheme?.lowercased() == "https" && u.host?.lowercased() == host && (u.port ?? 443) == (base.port ?? 443) && u.user == nil
+        u.scheme?.lowercased() == "https" && u.host?.lowercased() == host && (u.port ?? 443) == (base.port ?? 443) && u.user == nil && u.password == nil
     }
 
     public func offer(versionURL: String) async throws -> PatchOffer {
@@ -27,8 +27,8 @@ public struct PatchFetcher: Sendable {
         let manifestURL = base.appendingPathComponent("patch/manifest.json")
         let m: ProbeHTTPResponse
         do { m = try await transport.get(manifestURL, timeout: 8, maxBytes: 64 << 10) } catch { throw PatchFetchError.noManifest }
-        guard Self.sameOrigin(m.finalURL, base: base, host: host) else { throw PatchFetchError.hostMismatch }
         guard m.statusCode == 200, let build = ClientVersion.serverBuild(fromManifest: m.body) else { throw PatchFetchError.noManifest }
+        guard Self.sameOrigin(m.finalURL, base: base, host: host) else { throw PatchFetchError.hostMismatch }
         guard let obj = (try? JSONSerialization.jsonObject(with: m.body)) as? [String: Any],
               let link = obj["MacClientDownloadLink"] as? String, let url = URL(string: link) else { throw PatchFetchError.noPatchLink }
         guard url.scheme?.lowercased() == "https" else { throw PatchFetchError.insecureURL }

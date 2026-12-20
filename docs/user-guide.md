@@ -76,7 +76,7 @@ Some servers run a newer game client than the one you have installed, and the st
 - **Your data.** Decks and account data live outside the game and are shared by the patched and original game; nothing is copied or separated.
 - **The game must be closed** to apply or restore a patch.
 - **The build number is the server's own label.** The patch zip carries no build number, so the build the launcher shows is what the server's manifest says. Only the patch's SHA-256 identifies exactly which files you approved; if the hash changes, the card asks you to review again even when the build number does not.
-- **One gap remains.** The launcher checks that the game is closed before it swaps the files, and again before each file. If the game starts while the files are being swapped (a few seconds at most), the launcher cannot stop it. Do not open the game by hand while Apply, Restore or Play is working; if the game then misbehaves, quit it and press **Restore original**.
+- **One gap remains.** The launcher checks that the game is closed before it swaps the files, and again before each file. If the game starts while the files are being swapped (a short window), the launcher cannot stop it. Do not open the game by hand while Apply, Restore or Play is working; if the game then misbehaves, quit it and press **Restore original**.
 
 ## Updates
 
