@@ -508,6 +508,46 @@ func runClientVariantChecks() async {
             expectSwap("swap: symlink target refused", .io) { try swapper(b, st).install(sha256: shaA) }
             check("swap: symlink target left alone", fileData(b, "Info.plist") == plistBefore && leftovers(b).isEmpty)
         }
+        do { // #127: a symlinked folder on a patch path is refused; a folder swapped after the walk is not followed
+            let managed = "Contents/Resources/Data/Managed"
+            let (b, st) = fresh()
+            let elsewhere = b.root.appendingPathComponent("Contents/Resources/Elsewhere")
+            let managedURL = b.root.appendingPathComponent(managed)
+            try? FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+            try? Data("stock-dll".utf8).write(to: elsewhere.appendingPathComponent("core.dll"))
+            try? FileManager.default.removeItem(at: managedURL)
+            try? FileManager.default.createSymbolicLink(at: managedURL, withDestinationURL: elsewhere)
+            expectSwap("swap: symlinked folder on a patch path refused", .io) { try swapper(b, st).install(sha256: shaA) }
+            check("swap: symlinked folder target untouched, nothing changed", (try? Data(contentsOf: elsewhere.appendingPathComponent("core.dll"))) == Data("stock-dll".utf8)
+                  && fileData(b, "MacOS/x") == Data("stock-exe".utf8) && ClientMarker.read(b) == nil && leftovers(b).isEmpty, "\(leftovers(b))")
+
+            let (b2, st2) = fresh()
+            let real = b2.root.appendingPathComponent(managed), moved = real.deletingLastPathComponent().appendingPathComponent("Managed.real")
+            let outside = FileManager.default.temporaryDirectory.appendingPathComponent("cv-outside-\(UUID().uuidString)")
+            try? FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+            try? Data("outside-dll".utf8).write(to: outside.appendingPathComponent("core.dll"))
+            var s = swapper(b2, st2)
+            s.afterWalk = { path in
+                guard path == hDLL else { return }
+                try? FileManager.default.moveItem(at: real, to: moved)
+                try? FileManager.default.createSymbolicLink(at: real, withDestinationURL: outside)
+            }
+            try? s.install(sha256: shaA)
+            check("swap: folder swapped for a symlink after the walk, outside folder untouched",
+                  (try? FileManager.default.contentsOfDirectory(atPath: outside.path)) == ["core.dll"]
+                  && (try? Data(contentsOf: outside.appendingPathComponent("core.dll"))) == Data("outside-dll".utf8))
+            check("swap: the renamed real folder received the patch file", (try? Data(contentsOf: moved.appendingPathComponent("core.dll"))) == Data("A-dll".utf8)
+                  && ClientMarker.read(b2)?.zipSHA256 == shaA)
+        }
+        do { // #126: the game starts after the first file moved
+            let (b, st) = fresh()
+            let before = snapshot(b)
+            // isGameRunning calls: 1 install entry, 2 before file 1, 3 before file 2 (flips here, after file 1 moved).
+            let calls = NSLock(); nonisolated(unsafe) var n = 0
+            let flip: @Sendable () -> Bool = { calls.lock(); defer { calls.unlock() }; n += 1; return n >= 3 }
+            expectSwap("swap: game started after the first file moved is refused", .gameRunning) { try swapper(b, st, running: flip).install(sha256: shaA) }
+            check("swap: mid-swap start rolls everything back", snapshot(b) == before && ClientMarker.read(b) == nil && leftovers(b).isEmpty, "\(leftovers(b))")
+        }
         do { // D2: bundle already patched, no marker
             let (b, st0) = fresh()
             try? swapper(b, st0).install(sha256: shaA)
