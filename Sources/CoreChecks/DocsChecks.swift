@@ -81,14 +81,16 @@ func runInstallerDocsChecks() {
           packageText.contains("Trash") && packageText.contains("administrator") && packageText.contains("sudo rm -rf /Applications/PTCGOLauncher.app"))
     check("installer docs: README gives the data folder and says uninstall keeps it",
           packageText.contains("~/Library/Application Support/PTCGOLauncher") && packageText.contains("keeps"))
-    check("installer docs: no instruction tells a package user to run xattr", !packageText.contains("xattr"))
+    check("installer docs: no instruction tells a package user to run xattr (README package section, guide, Welcome text, releasing)",
+          !packageText.contains("xattr") && !guide.contains("xattr") && !welcome.contains("xattr") && !releasing.contains("xattr"))
     check("installer docs: README keeps the zip route and its xattr fallback after the zip heading",
           zipStart.map { readme[$0.upperBound...].contains("xattr -dr com.apple.quarantine") } ?? false)
-    check("installer docs: user guide points to the installer and Open Anyway", guide.contains(".pkg") && guide.contains("Open Anyway"))
+    check("installer docs: user guide points to the installer and Open Anyway", guide.contains("installer (`.pkg`)") && guide.contains("click **Open Anyway**"))
     check("installer docs: releasing.md lists the zip, the package and a .sha256 for each",
-          releasing.contains(".zip") && releasing.contains(".pkg") && releasing.contains("<file>.sha256"))
+          releasing.contains("PTCGOLauncher-<version>-macos-arm64.zip") && releasing.contains("PTCGOLauncher-<version>-macos-arm64.pkg")
+          && releasing.contains("`<file>.sha256` for each"))
     check("installer docs: releasing.md reminds to update the Welcome text when leaving pre-release",
-          releasing.contains("tools/installer/resources/welcome.html") && releasing.contains("pre-release"))
+          releasing.contains("`tools/installer/resources/welcome.html`) says the launcher is currently a pre-release (beta) version"))
     check("installer docs: Welcome text points to Open Anyway, not right-click",
           welcome.contains("Open Anyway") && !welcome.localizedCaseInsensitiveContains("right-click"))
 }

@@ -34,6 +34,8 @@ Requires Apple silicon and macOS 14 or newer.
 
 Uninstall: drag `/Applications/PTCGOLauncher.app` to the Trash. The installer made the app owned by root, so Finder asks for an administrator password. In Terminal use `sudo rm -rf /Applications/PTCGOLauncher.app`. Uninstalling keeps your profiles and settings in `~/Library/Application Support/PTCGOLauncher`; delete that folder too if you want them gone.
 
+The block and Open Anyway steps above were observed on macOS 26; the wording in System Settings may differ on macOS 14 and 15.
+
 ### From the zip
 
 Download `PTCGOLauncher-<version>-macos-arm64.zip` from the same page and unzip it. The app is ad-hoc signed and not notarized, so macOS blocks the first launch: right-click the app and choose Open, or run:
