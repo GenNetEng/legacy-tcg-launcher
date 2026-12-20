@@ -35,7 +35,11 @@ public struct ClientSwapper: Sendable {
     }
 
     private func installLocked(sha256 sha: String, fd: Int32) throws {
-        guard !isGameRunning() else { throw ClientSwapError.gameRunning }
+        if isGameRunning() {
+            // Nothing to change while the game runs; files that already match the marker are fine to launch with.
+            if ClientMarker.read(bundle)?.zipSHA256 == sha, markerIntact(sha256: sha) { return }
+            throw ClientSwapError.gameRunning
+        }
         try recoverLocked(fd: fd)
         guard store.record(sha256: sha) != nil else { throw ClientSwapError.missingVariant }
         let files: [PatchFile]
@@ -44,7 +48,8 @@ public struct ClientSwapper: Sendable {
         catch VariantStoreError.mismatch { throw ClientSwapError.verifyFailed }
         catch { throw ClientSwapError.io }
         let oldMarker = ClientMarker.read(bundle)
-        if oldMarker?.zipSHA256 == sha { return }
+        // The marker is a claim; only matching files make it true (#130). Otherwise reinstall over the bundle.
+        if oldMarker?.zipSHA256 == sha, markerIntact(sha256: sha) { return }
         let newMarker = ClientMarker(build: store.record(sha256: sha)?.build ?? 1, zipSHA256: sha)
         let newPaths = files.map(\.path)
 
@@ -53,7 +58,14 @@ public struct ClientSwapper: Sendable {
 
         var entries = files.map { SwapEntry(path: $0.path, data: $0.data, mode: $0.mode) }
         if oldMarker == nil {
-            if originals == nil, let held = heldVariant(preferring: sha) {
+            if let originals {
+                // Stock copies exist, but a path they lack may already be patched in the bundle (#132): capturing it
+                // would record patched bytes as stock.
+                let toCapture = newPaths.filter { p in !originals.contains { $0.path == p } }
+                if !toCapture.isEmpty, let held = heldVariant(preferring: sha), let rec = store.record(sha256: held),
+                   toCapture.contains(where: { p in rec.files.contains { $0.path == p } }) { throw ClientSwapError.originalsUnknown }
+                try capture(toCapture)
+            } else if let held = heldVariant(preferring: sha) {
                 // D2: the bundle already holds a stored variant and has no marker. Never capture patched files as stock.
                 if held == sha { try writeMarkerOnly(newMarker); return }
             } else {
@@ -73,8 +85,10 @@ public struct ClientSwapper: Sendable {
         } else if let oldMarker {
             // Marker but no stock copies (adopted bundle, moved game, edited marker): only files the marker's variant
             // already replaced may be overwritten; anything else would lose its stock bytes for good.
+            // The reverse also holds (#131): a path the old variant changed and the new one does not would stay patched.
             guard let old = store.record(sha256: oldMarker.zipSHA256),
-                  newPaths.allSatisfy({ p in old.files.contains { $0.path == p } }) else { throw ClientSwapError.originalsUnknown }
+                  newPaths.allSatisfy({ p in old.files.contains { $0.path == p } }),
+                  old.files.allSatisfy({ f in newPaths.contains(f.path) }) else { throw ClientSwapError.originalsUnknown }
         }
         try perform(entries, marker: newMarker, fd: fd)
     }
@@ -217,18 +231,24 @@ public struct ClientSwapper: Sendable {
         do { try ClientMarker.write(marker, to: bundle) } catch { throw ClientSwapError.io }
     }
 
+    private func matchesBundle(_ r: VariantRecord) -> Bool {
+        !r.files.isEmpty && r.files.allSatisfy { f in
+            guard (try? ClientPatch.relativePath("X.app/Contents/" + f.path)) == f.path,
+                  let d = readRegularFile(contentsURL.appendingPathComponent(f.path), maxBytes: 256 << 20) else { return false }
+            return sha256Hex(d) == f.sha256
+        }
+    }
+
+    /// True when every file of the stored variant is byte-identical to the bundle's.
+    public func markerIntact(sha256 sha: String) -> Bool {
+        store.record(sha256: sha).map(matchesBundle) ?? false
+    }
+
     /// A stored variant whose every file is byte-identical to the bundle's (target preferred).
     private func heldVariant(preferring sha: String) -> String? {
-        func matches(_ r: VariantRecord) -> Bool {
-            !r.files.isEmpty && r.files.allSatisfy { f in
-                guard (try? ClientPatch.relativePath("X.app/Contents/" + f.path)) == f.path,
-                      let d = readRegularFile(contentsURL.appendingPathComponent(f.path), maxBytes: 256 << 20) else { return false }
-                return sha256Hex(d) == f.sha256
-            }
-        }
         let records = store.allRecords()
-        if let r = records.first(where: { $0.zipSHA256 == sha }), matches(r) { return sha }
-        return records.first(where: matches)?.zipSHA256
+        if let r = records.first(where: { $0.zipSHA256 == sha }), matchesBundle(r) { return sha }
+        return records.first(where: matchesBundle)?.zipSHA256
     }
 
     private func perform(_ entries: [SwapEntry], marker newMarker: ClientMarker?, fd: Int32) throws {
@@ -333,7 +353,12 @@ public struct ClientSwapperAdapter: ClientSwapping {
         let action = ClientPlanner.decide(binding: profile.clientBinding, versionURL: profile.config.versionURL,
                                           marker: ClientMarker.read(swapper.bundle), hasVariant: { store.record(sha256: $0) != nil })
         switch action {
-        case .none: return nil
+        case .none:
+            // A matching marker is verified against the files (#130); a changed file reinstalls the variant.
+            if let m = ClientMarker.read(swapper.bundle), store.record(sha256: m.zipSHA256) != nil {
+                try swapper.install(sha256: m.zipSHA256)
+            }
+            return nil
         case .missingVariant: return .missingVariant
         case .install(let sha):
             try swapper.install(sha256: sha)

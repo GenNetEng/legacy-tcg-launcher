@@ -460,6 +460,33 @@ func runClientVariantChecks() async {
             try? swapper(b2, st2).recoverIfNeeded()
             check("sweep: with a journal, files are rolled back before folders go", snapshot(b2) == before && leftovers(b2).isEmpty, "\(leftovers(b2))")
         }
+        do { // #131 held variant A to B with unknown originals
+            let (b, withOriginals) = fresh()
+            try? swapper(b, withOriginals).install(sha256: shaA)
+            let st = storeWithoutOriginals() // knows the variants, holds no stock copies for this bundle
+            let before = snapshot(b)
+            expectSwap("orig-unknown: A (dll, exe) to C (exe only) refused (#131)", .originalsUnknown) { try swapper(b, st).install(sha256: shaC) }
+            check("orig-unknown: refused swap leaves files and marker A", snapshot(b) == before && ClientMarker.read(b)?.zipSHA256 == shaA && leftovers(b).isEmpty, "\(leftovers(b))")
+            try? swapper(b, st).install(sha256: shaB)
+            check("orig-unknown: A to B with the same paths works", fileData(b, hDLL) == Data("B-dll".utf8) && fileData(b, "MacOS/x") == Data("B-exe".utf8) && ClientMarker.read(b)?.zipSHA256 == shaB)
+        }
+        do { // #132 patched files recorded as stock
+            func manifestPaths(_ b: GameBundle, _ st: ClientVariantStore) -> Set<String> { Set(((try? st.originals(for: b)) ?? nil)?.map(\.path) ?? []) }
+            let (b, st) = fresh()
+            try? st.saveOriginals(from: b, paths: ["MacOS/x"])
+            try? Data("A-dll".utf8).write(to: b.root.appendingPathComponent("Contents/" + hDLL))
+            try? Data("A-exe".utf8).write(to: b.root.appendingPathComponent("Contents/MacOS/x"))
+            let patchedBefore = snapshot(b)
+            expectSwap("capture: patched bundle without marker refused (#132)", .originalsUnknown) { try swapper(b, st).install(sha256: shaB) }
+            check("capture: refused swap leaves the originals manifest alone", manifestPaths(b, st) == ["MacOS/x"], "\(manifestPaths(b, st))")
+            check("capture: refused swap leaves the bundle alone", snapshot(b) == patchedBefore && ClientMarker.read(b) == nil)
+            let (b2, st2) = fresh()
+            try? st2.saveOriginals(from: b2, paths: ["MacOS/x"])
+            try? swapper(b2, st2).install(sha256: shaB)
+            check("capture: stock bundle captures the missing path and swaps", manifestPaths(b2, st2) == ["MacOS/x", hDLL] && fileData(b2, hDLL) == Data("B-dll".utf8) && ClientMarker.read(b2)?.zipSHA256 == shaB)
+            try? swapper(b2, st2).restoreOriginal()
+            check("capture: restore gives the stock dll back", fileData(b2, hDLL) == Data("stock-dll".utf8))
+        }
         do { // missing variant, hand-placed forbidden path, symlink target
             let (b, st) = fresh()
             expectSwap("swap: unknown hash", .missingVariant) { try swapper(b, st).install(sha256: String(repeating: "0", count: 64)) }
@@ -607,6 +634,29 @@ func runClientVariantChecks() async {
             check("play-client: bound profile launches without a note", res != nil && res?.clientNote == nil)
             check("play-client: variant installed before cfg write", spy.cfgAtPrepare == [stockCfg] && op.cfgAtOpen == [cfgA.serialize()], "\(spy.cfgAtPrepare) \(op.cfgAtOpen)")
             check("play-client: patched files and marker in place", fileData(b, "MacOS/x") == Data("A-exe".utf8) && ClientMarker.read(b)?.zipSHA256 == shaA)
+        }
+        do { // #130 marker is verified against the files
+            func inode(_ b: GameBundle) -> UInt64 { var st = stat(); _ = stat(b.root.appendingPathComponent("Contents/MacOS/x").path, &st); return UInt64(st.st_ino) }
+            let (b, st, _) = rigL()
+            let live = ClientSwapper(bundle: b, store: st, isGameRunning: { false })
+            try? live.install(sha256: shaA)
+            let adapter = ClientSwapperAdapter(swapper: live)
+            let ino = inode(b)
+            _ = try? adapter.prepare(for: boundP)
+            check("verify: intact marker and files run no swap", inode(b) == ino && leftovers(b).isEmpty && fileData(b, "MacOS/x") == Data("A-exe".utf8))
+            let exe = b.root.appendingPathComponent("Contents/MacOS/x")
+            try? Data("tampered".utf8).write(to: exe)
+            let running = ClientSwapperAdapter(swapper: ClientSwapper(bundle: b, store: st, isGameRunning: { true }))
+            let before = snapshot(b)
+            do { _ = try running.prepare(for: boundP); check("verify: changed file while game runs is refused", false, "no error") }
+            catch let e as ClientSwapError { check("verify: changed file while game runs is refused", e == .gameRunning && snapshot(b) == before, "\(e)") }
+            catch { check("verify: changed file while game runs is refused", false, "\(error)") }
+            _ = try? adapter.prepare(for: boundP)
+            check("verify: changed file under a matching marker is reinstalled", fileData(b, "MacOS/x") == Data("A-exe".utf8) && ClientMarker.read(b)?.zipSHA256 == shaA && leftovers(b).isEmpty)
+            check("verify: reinstall keeps the stock copies", ((try? st.originals(for: b)) ?? nil)?.first { $0.path == "MacOS/x" }?.data == Data("stock-exe".utf8))
+            var intactRunningOK = true
+            do { _ = try running.prepare(for: boundP) } catch { intactRunningOK = false }
+            check("verify: intact files while game runs still pass", intactRunningOK)
         }
         do { // unbound profile on a clean bundle: nothing changes
             let (b, st, op) = rigL()
