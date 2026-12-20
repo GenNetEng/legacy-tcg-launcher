@@ -52,7 +52,8 @@ Snapshot at the 0.8.0 release (2026-12-20); last built is MVP 0.8.0, previous is
 - MVP 0.6.0: done, tagged v0.6.0 and released as a pre-release (rename to SparkLab, About and Help menu, app icon and marks, Play hero watermark, listing follow-ups, README and user guide).
 - MVP 0.7.0: done (server-patched client variants in two PRs: the engine, then the Play tab card, consent and restore sheets and docs). Tagged v0.7.0 and released as a pre-release; patch 0.7.1 removes the status timer.
 - MVP 0.8.0: done (launcher update check in two PRs, core logic then banner, popover, menu item and channelled feed; plus the version bump tool in a third). Tag v0.8.0 and the release await the owner's approval.
-- After 0.8.0: not yet planned. Candidates: a minimum supported version that blocks Play for launchers below it, a tag-triggered workflow that publishes releases and opens its own PR for the feed, one-click update, follow-ups from earlier reviews, hand-checking the packaged app, and notarization.
+- MVP 0.9.0: planned, installer plan approved (macOS installer package for the release, plus fixes to client swap safety, a few app bugs, and release tooling: minimum supported version and a tag workflow). Whether to pay for Apple notarization is a separate decision.
+- After 0.9.0: not yet planned. Candidates: one-click update, hand-checking the packaged app, and notarization.
 - Not scheduled: slice 2, player count and a real declared server name, which needs a new public route on the test server's upstream software (a third-party change and a hard stop).
 
 ## Change Log
