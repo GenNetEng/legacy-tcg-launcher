@@ -352,6 +352,22 @@ private func runPresentationChecks() {
     check("present: online has no reason", on.reasonText == nil)
     check("present: reason is capitalized for display", pres(ServerStatus(state: .offline, reason: "unreachable")).reasonText == "Unreachable"
           && pres(ServerStatus(state: .offline, reason: "blocked URL")).reasonText == "Blocked URL")
+    // #154: a policy-blocked URL is "Not checked", not Offline.
+    do {
+        let bl = pres(ServerStatus(state: .blocked, reason: "blocked URL"))
+        check("present: blocked is Not checked, neutral, with accurate reason",
+              bl.label == "Not checked" && bl.tint == .neutral && bl.portText == "unknown"
+              && bl.reasonText == "This URL isn't probed (https, or http to this Mac only). Play still works.", "got \(bl.label) \(bl.tint) \(String(describing: bl.reasonText))")
+        // Owner screenshot 2026-12-20: the blocked box also said "The server did not answer" and "Last checked: just now".
+        check("present: blocked has no 'server did not answer' note and was never checked",
+              bl.reasonNote == nil && bl.lastCheckedText == "—" && !bl.reasonIsError, "note \(String(describing: bl.reasonNote)) checked \(bl.lastCheckedText)")
+        check("present: offline keeps the 'server did not answer' note and the error style",
+              off.reasonNote == "The server did not answer. Check the URL on the Edit tab, or Refresh." && off.reasonIsError)
+        // Same dot as a never-checked server (precedent); a new symbol would need a layout approval.
+        let never = pres(nil, ago: nil)
+        check("present: blocked shows the never-checked dot, not an offline one",
+              bl.symbol == never.symbol && bl.tint == never.tint && bl.symbol != off.symbol && bl.tint != off.tint)
+    }
     check("present: every state has its own symbol",
           Set([on.symbol, st.symbol, pa.symbol, off.symbol, pres(ServerStatus(state: .checking)).symbol]).count == 5)
     let ch = pres(ServerStatus(state: .checking))

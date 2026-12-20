@@ -21,6 +21,10 @@ public struct ServerStatusPresentation: Equatable, Sendable {
     public var hostText: String
     public var lastCheckedText: String
     public var reasonText: String?
+    /// Second line under `reasonText`. Nil when the server was never contacted, so "did not answer" never shows then.
+    public var reasonNote: String?
+    /// True when the reason is a failure (red box); false for a neutral notice such as a blocked URL.
+    public var reasonIsError: Bool
     public var bannerText: String?
     /// Set only when the server's and the installed client builds are both known and differ.
     public var versionWarning: VersionWarning?
@@ -42,7 +46,16 @@ public struct ServerStatusPresentation: Equatable, Sendable {
         let port = ServerProbe.gamePort
         let latency = status?.latencyMs.map { "\($0) ms" } ?? "—"
         latencyText = latency
-        reasonText = status?.state == .offline && reason?.isEmpty == false ? reason.map { $0.prefix(1).uppercased() + $0.dropFirst() } : nil
+        if status?.state == .blocked {
+            reasonText = "This URL isn't probed (https, or http to this Mac only). Play still works."
+            reasonNote = nil
+            reasonIsError = false
+            lastCheckedText = "—"
+        } else {
+            reasonText = status?.state == .offline && reason?.isEmpty == false ? reason.map { $0.prefix(1).uppercased() + $0.dropFirst() } : nil
+            reasonNote = reasonText == nil ? nil : "The server did not answer. Check the URL on the Edit tab, or Refresh."
+            reasonIsError = true
+        }
 
         switch status?.state {
         case .online:
@@ -57,6 +70,9 @@ public struct ServerStatusPresentation: Equatable, Sendable {
         case .offline:
             label = "Offline"; symbol = .cross; tint = .offline; portText = "unknown"
             accessibilityLabel = reasonText.map { "Server offline, \($0.lowercased())" } ?? "Server offline"
+        case .blocked:
+            label = "Not checked"; symbol = .hollow; tint = .neutral; portText = "unknown"
+            accessibilityLabel = "Server not checked, URL not probed"
         case .checking:
             label = "Checking…"; symbol = .hollow; tint = .neutral; portText = "…"
             accessibilityLabel = "Checking server"

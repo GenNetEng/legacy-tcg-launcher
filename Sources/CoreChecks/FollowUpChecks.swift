@@ -53,6 +53,10 @@ private func runAllowedBaseChecks() async {
         ("http://127.0.0.1:8000", "http://127.0.0.1:8000/health"),
         ("http://127.0.0.1:8000/", "http://127.0.0.1:8000/health"),
         ("http://127.0.0.1:8000/v1.2/", "http://127.0.0.1:8000/v1.2/health"),
+        ("http://127.0.0.1:8000/spirit.v2", "http://127.0.0.1:8000/spirit.v2/health"), // #58: dotted directory, no extension
+        ("http://127.0.0.1:8000/a/index.html", "http://127.0.0.1:8000/a/health"),
+        ("http://127.0.0.1:8000/a/VERSION.JSON", "http://127.0.0.1:8000/a/health"), // extension match ignores case
+        ("http://127.0.0.1:8000/version.json.", "http://127.0.0.1:8000/version.json./health"), // trailing dot: no extension, so a directory
     ]
     for (input, expected) in cases {
         let got = await requestedHealth(input)
@@ -146,4 +150,21 @@ private func runModelFollowUpChecks() async {
         await r.m.manualRefresh()
         check("manual: runs when idle", r.prober.count(urlA) == 2, "count \(r.prober.count(urlA))")
     } catch { check("manual: setup", false, "\(error)") }
+
+    // #57: a cancelled refresh that is still draining must not block the Refresh button.
+    do {
+        let r = try await MainActor.run { try rig() }
+        r.prober.hold(urlA)
+        let t1 = Task { await r.m.refreshStatuses() }
+        check("manual-cancel: refresh in flight", await until { r.prober.count(urlA) == 1 })
+        t1.cancel()
+        let t2 = Task { await r.m.manualRefresh() }
+        check("manual-cancel: manual refresh runs while the cancelled one drains", await until { r.prober.count(urlA) == 2 }, "count \(r.prober.count(urlA))")
+        let busy = await MainActor.run { r.m.isRefreshing }
+        check("manual-cancel: isRefreshing is true while the new run is in flight", busy)
+        r.prober.release(urlA)
+        await t1.value; await t2.value
+        let idle = await MainActor.run { r.m.isRefreshing }
+        check("manual-cancel: isRefreshing is false when all runs end", !idle)
+    } catch { check("manual-cancel: setup", false, "\(error)") }
 }

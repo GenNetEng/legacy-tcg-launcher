@@ -2,6 +2,8 @@ import Foundation
 
 public enum ServerState: String, CaseIterable, Equatable, Sendable {
     case online, starting, partial, offline, checking
+    /// The URL was refused by policy (for example plain http to a non-loopback host), so nothing was sent.
+    case blocked
 }
 
 public struct ServerStatus: Equatable, Sendable {
@@ -69,7 +71,7 @@ public struct ServerProbe: Sendable, ServerProbing {
     /// except the request itself. Responses are parsed as data only.
     public func probe(versionURL: String, hostname: String) async -> ServerStatus {
         guard let base = Self.allowedBase(versionURL) else {
-            return ServerStatus(state: .offline, reason: "blocked URL")
+            return ServerStatus(state: .blocked, reason: "blocked URL")
         }
         let healthURL = base.appendingPathComponent("health")
         let motdURL = base.appendingPathComponent("motd.json")
@@ -126,7 +128,15 @@ public struct ServerProbe: Sendable, ServerProbing {
 
     private static let loopbackHosts: Set<String> = ["127.0.0.1", "localhost", "::1", "[::1]"]
 
-    /// https always; http only for loopback. The returned URL has a trailing-slash path; a last segment with a dot is treated as a file and dropped.
+    private static let fileExtensions: Set<String> = ["json", "txt", "html", "htm", "xml"]
+
+    /// A last segment is a file only when it ends in a known file extension; "/spirit.v2" is a directory.
+    private static func looksLikeFile(_ segment: String) -> Bool {
+        guard let dot = segment.lastIndex(of: ".") else { return false }
+        return fileExtensions.contains(segment[segment.index(after: dot)...].lowercased())
+    }
+
+    /// https always; http only for loopback. The returned URL has a trailing-slash path; a last segment with a known file extension is treated as a file and dropped.
     static func allowedBase(_ versionURL: String) -> URL? {
         guard var comps = URLComponents(string: versionURL.trimmingCharacters(in: .whitespaces)),
               let scheme = comps.scheme?.lowercased(), let host = comps.host?.lowercased(), !host.isEmpty,
@@ -142,7 +152,7 @@ public struct ServerProbe: Sendable, ServerProbing {
         // A trailing file segment ("/version.json") names a file in the base directory, not a directory.
         if !comps.path.hasSuffix("/") {
             let last = comps.path.split(separator: "/").last.map(String.init) ?? ""
-            if last.contains(".") { comps.path = (comps.path as NSString).deletingLastPathComponent }
+            if Self.looksLikeFile(last) { comps.path = (comps.path as NSString).deletingLastPathComponent }
             if !comps.path.hasSuffix("/") { comps.path += "/" }
         }
         return comps.url

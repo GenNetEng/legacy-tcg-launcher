@@ -88,7 +88,7 @@ func runClientVersionChecks() async {
     }
     do {
         let (s, t) = await probeStatus(["/health": .reply(status: 200, body: readyBody), "/patch/manifest.json": .reply(status: 200, body: manifestOK)], versionURL: "http://evil.com/")
-        check("probe: blocked URL makes no manifest request", s.state == .offline && t.requested.isEmpty)
+        check("probe: blocked URL makes no manifest request", s.state == .blocked && t.requested.isEmpty)
     }
 
     runVersionWarningChecks()
