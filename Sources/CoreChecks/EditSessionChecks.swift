@@ -358,6 +358,11 @@ private func runPresentationChecks() {
         check("present: blocked is Not checked, neutral, with accurate reason",
               bl.label == "Not checked" && bl.tint == .neutral && bl.portText == "unknown"
               && bl.reasonText == "This URL isn't probed (https, or http to this Mac only). Play still works.", "got \(bl.label) \(bl.tint) \(String(describing: bl.reasonText))")
+        // Owner screenshot 2026-12-20: the blocked box also said "The server did not answer" and "Last checked: just now".
+        check("present: blocked has no 'server did not answer' note and was never checked",
+              bl.reasonNote == nil && bl.lastCheckedText == "—" && !bl.reasonIsError, "note \(String(describing: bl.reasonNote)) checked \(bl.lastCheckedText)")
+        check("present: offline keeps the 'server did not answer' note and the error style",
+              off.reasonNote == "The server did not answer. Check the URL on the Edit tab, or Refresh." && off.reasonIsError)
         // Same dot as a never-checked server (precedent); a new symbol would need a layout approval.
         let never = pres(nil, ago: nil)
         check("present: blocked shows the never-checked dot, not an offline one",

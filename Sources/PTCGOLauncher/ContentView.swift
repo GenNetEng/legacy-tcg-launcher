@@ -286,11 +286,11 @@ private struct PlayHero: View {
                     if let reason = pres.reasonText {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(reason).fontWeight(.semibold).foregroundStyle(Color.textStrong)
-                            Text("The server did not answer. Check the URL on the Edit tab, or Refresh.").foregroundStyle(Color.textMuted)
+                            if let note = pres.reasonNote { Text(note).foregroundStyle(Color.textMuted) }
                         }
                         .padding(12).frame(maxWidth: 520, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.offlineRed.opacity(0.1)))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.offlineRed.opacity(0.5)))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(pres.reasonIsError ? Color.offlineRed.opacity(0.1) : Color.hairline.opacity(0.5)))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(pres.reasonIsError ? Color.offlineRed.opacity(0.5) : Color.hairlineStrong))
                     }
                     if let banner = pres.bannerText { Text(banner).font(.system(size: 15)).frame(maxWidth: 520, alignment: .leading) }
                     Spacer(minLength: 0)
