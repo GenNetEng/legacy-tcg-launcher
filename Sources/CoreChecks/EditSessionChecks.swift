@@ -357,7 +357,11 @@ private func runPresentationChecks() {
         let bl = pres(ServerStatus(state: .blocked, reason: "blocked URL"))
         check("present: blocked is Not checked, neutral, with accurate reason",
               bl.label == "Not checked" && bl.tint == .neutral && bl.portText == "unknown"
-              && bl.reasonText == "Plain http isn't probed. Use https, or ignore this; Play still works.", "got \(bl.label) \(bl.tint) \(String(describing: bl.reasonText))")
+              && bl.reasonText == "This URL isn't probed (https, or http to this Mac only). Play still works.", "got \(bl.label) \(bl.tint) \(String(describing: bl.reasonText))")
+        // Same dot as a never-checked server (precedent); a new symbol would need a layout approval.
+        let never = pres(nil, ago: nil)
+        check("present: blocked shows the never-checked dot, not an offline one",
+              bl.symbol == never.symbol && bl.tint == never.tint && bl.symbol != off.symbol && bl.tint != off.tint)
     }
     check("present: every state has its own symbol",
           Set([on.symbol, st.symbol, pa.symbol, off.symbol, pres(ServerStatus(state: .checking)).symbol]).count == 5)

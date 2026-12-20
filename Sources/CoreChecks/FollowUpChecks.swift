@@ -55,6 +55,8 @@ private func runAllowedBaseChecks() async {
         ("http://127.0.0.1:8000/v1.2/", "http://127.0.0.1:8000/v1.2/health"),
         ("http://127.0.0.1:8000/spirit.v2", "http://127.0.0.1:8000/spirit.v2/health"), // #58: dotted directory, no extension
         ("http://127.0.0.1:8000/a/index.html", "http://127.0.0.1:8000/a/health"),
+        ("http://127.0.0.1:8000/a/VERSION.JSON", "http://127.0.0.1:8000/a/health"), // extension match ignores case
+        ("http://127.0.0.1:8000/version.json.", "http://127.0.0.1:8000/version.json./health"), // trailing dot: no extension, so a directory
     ]
     for (input, expected) in cases {
         let got = await requestedHealth(input)

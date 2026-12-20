@@ -43,7 +43,7 @@ public struct ServerStatusPresentation: Equatable, Sendable {
         let latency = status?.latencyMs.map { "\($0) ms" } ?? "—"
         latencyText = latency
         if status?.state == .blocked {
-            reasonText = "Plain http isn't probed. Use https, or ignore this; Play still works."
+            reasonText = "This URL isn't probed (https, or http to this Mac only). Play still works."
         } else {
             reasonText = status?.state == .offline && reason?.isEmpty == false ? reason.map { $0.prefix(1).uppercased() + $0.dropFirst() } : nil
         }
