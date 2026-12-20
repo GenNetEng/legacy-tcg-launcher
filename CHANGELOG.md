@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.11.0] - 2026-12-20
+
+### Fixed
+- Client patch follow-ups (#168, #145, #148, #137, #139), from the 0.10.0 review:
+  - A patch file deleted from the game under a matching marker is recreated and reinstalled on Play instead of failing with a generic error (#168).
+  - Checking for a changed patch downloads at most the approved zip's size plus 1 MiB (about 3 MB for the Revival patch) instead of up to 50 MiB; a longer answer reads as changed (#145).
+  - The restore sheet shows no file count when the stored record is missing, instead of "5" (#148).
+  - The ZIP reader's CRC is about four times faster in debug builds (#137) and entries whose data overlaps or lies past the central directory are rejected (#139).
+
+### Changed
+- The swap test hooks are no longer public (#136). New checks: unreadable journal at Play level, restore mode of every patch file, a behavioral game-starts-after-staging check, mid-swap failure and oversize or bad-checksum offers in the model, the ZIP reader's expansion and total-bytes limits, and an env-gated real-zip check (#141, #142, #143, #146, #147, #138, #140, #144).
+- User guide: Play stays blocked, with a specific message, when the original game files were not saved (#133, won't fix).
+- `CoreChecks` goes from 1353 to 1405 checks.
+
+### Known limitations
+- A failed reinstall of a deleted patch file can leave an empty file in its place; the next Play repairs it.
+- Play still hashes every patch file at each launch (#169, won't fix; about 4 ms for the real patch).
+- The real-bundle check needs a real game copy and patch zip and was not run. Nothing was hand-tested in the packaged app.
+
 ## [0.10.0] - 2026-12-20
 
 ### Fixed
