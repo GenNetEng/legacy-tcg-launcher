@@ -659,6 +659,22 @@ func runClientVariantChecks() async {
             expectSwap("swap: marker without originals refuses uncovered paths", .originalsUnknown) { try swapper(b, st).install(sha256: shaA) }
             check("swap: refused install keeps stock dll and marker", fileData(b, hDLL) == Data("stock-dll".utf8) && ClientMarker.read(b)?.zipSHA256 == shaC && leftovers(b).isEmpty)
         }
+        do { // #133: a switch that needs unsaved originals blocks Play, says why, launches nothing
+            let (b, _) = fresh()
+            try? Data("C-exe".utf8).write(to: b.root.appendingPathComponent("Contents/MacOS/x"))
+            let st = storeWithoutOriginals()
+            try? swapper(b, st).install(sha256: shaC)  // adopts C; originals unknown
+            let before = snapshot(b)
+            let host = "assets.example.org"
+            let p = Profile(name: "A", config: CakeConfig(hostname: host, versionURL: "https://\(host)/", assetURL: "https://\(host)/"),
+                            clientBinding: ClientBinding(build: 5840, zipSHA256: shaA, serverHost: host))
+            do { _ = try ClientSwapperAdapter(swapper: swapper(b, st)).prepare(for: p); check("play: switch with unsaved originals blocks", false, "no error") }
+            catch let e as ClientSwapError {
+                let text = StatusMessages.launch(.clientSwapFailed(e)).text
+                check("play: switch with unsaved originals blocks with the specific message", e == .originalsUnknown && text.contains("weren't saved") && text.contains("Reinstall the game") && text.contains("Nothing was launched"), text)
+            } catch { check("play: switch with unsaved originals blocks", false, "\(error)") }
+            check("play: blocked switch leaves the bundle unchanged", snapshot(b) == before)
+        }
         do { // originals of bundle A are not used for bundle B
             let (a, st) = fresh(name: "OrigA.app")
             let b = makeFixtureBundle("OrigB.app", build: "2.95.0.5815")

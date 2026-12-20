@@ -48,6 +48,8 @@ public final class LauncherModel {
     private let isGameRunning: @Sendable (GameBundle) -> Bool
     private let prober: ServerProbing
     private let clientStore: ClientVariantStore
+    /// Test seam (#146): adjust the swapper the model builds, for example to inject a fault.
+    package var swapperHook: (@Sendable (inout ClientSwapper) -> Void)?
     private let patchService: ClientPatchService
     private let updateChecker: UpdateChecker
     private let installedVersion: String?
@@ -177,9 +179,9 @@ public final class LauncherModel {
                                swapError: patchError, busy: isPatching, failedWhileRestoring: patchFailedOnRestore)
     }
 
-    /// Files a restore would put back: the selected profile's stored patch, 5 when its record is unknown.
-    public var restoreFileCount: Int {
-        selectedProfile?.clientBinding.flatMap { clientStore.record(sha256: $0.zipSHA256)?.files.count } ?? 5
+    /// Files a restore would put back: the selected profile's stored patch; nil when its record is unknown (the sheet then shows no number).
+    public var restoreFileCount: Int? {
+        selectedProfile?.clientBinding.flatMap { clientStore.record(sha256: $0.zipSHA256)?.files.count }
     }
 
     public func dismissPatchError() { patchError = nil; patchFailedOnRestore = false }
@@ -223,7 +225,7 @@ public final class LauncherModel {
             return
         }
         let running = isGameRunning
-        let swapper = ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { running(bundle) })
+        let swapper = makeSwapper(bundle, running: running)
         do {
             try await Task.detached { try swapper.install(sha256: sha) }.value
             stalenessByProfile[profile.id] = nil; stalenessChecked.remove(profile.id)
@@ -243,7 +245,7 @@ public final class LauncherModel {
         isPatching = true
         defer { isPatching = false; readInstalledBuild() }
         let running = isGameRunning
-        let swapper = ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { running(bundle) })
+        let swapper = makeSwapper(bundle, running: running)
         do {
             if ClientMarker.read(bundle) != nil { try await Task.detached { try swapper.restoreOriginal() }.value }
             setBinding(nil, for: profile.id)
@@ -258,14 +260,25 @@ public final class LauncherModel {
         guard let profile = selectedProfile, let binding = profile.clientBinding, force || !stalenessChecked.contains(profile.id) else { return }
         stalenessChecked.insert(profile.id)
         let service = patchService, url = profile.config.versionURL, sleeper = sleep
+        // The approved zip's size plus 1 MiB: a longer answer cannot have the approved hash, so it reads as changed (#145).
+        let cap = clientStore.zipSize(sha256: binding.zipSHA256).map { $0 + (1 << 20) }
+        let tooBig = StalenessBox()
         let offer: PatchOffer? = await withTaskGroup(of: PatchOffer?.self) { group in
-            group.addTask { try? await service.offer(versionURL: url) }
+            group.addTask {
+                do { return try await service.offer(versionURL: url, maxZipBytes: cap) }
+                catch PatchFetchError.tooLarge { tooBig.set(); return nil }
+                catch { return nil }
+            }
             group.addTask { try? await sleeper(.seconds(5)); return nil }
             let first = await group.next() ?? nil
             group.cancelAll()
             return first
         }
         // A confirm or restore may have finished while the fetch ran: only write for the binding the check started with.
+        if offer == nil, tooBig.isSet, profiles.first(where: { $0.id == profile.id })?.clientBinding?.zipSHA256 == binding.zipSHA256 {
+            stalenessByProfile[profile.id] = .hashChanged
+            return
+        }
         guard let offer, profiles.first(where: { $0.id == profile.id })?.clientBinding?.zipSHA256 == binding.zipSHA256 else { return }
         stalenessByProfile[profile.id] = PatchStaleness.evaluate(binding: binding, serverBuild: offer.build, zipSHA256: offer.patch.zipSHA256)
     }
@@ -273,6 +286,12 @@ public final class LauncherModel {
     /// #149: drop the variant a failed attempt stored, unless it was there before or any profile still names it.
     private func dropOrphanVariant(_ sha: String, storedBefore: Bool) {
         if !storedBefore, !profiles.contains(where: { $0.clientBinding?.zipSHA256 == sha }) { try? clientStore.remove(sha256: sha) }
+    }
+
+    private func makeSwapper(_ bundle: GameBundle, running: @escaping @Sendable (GameBundle) -> Bool) -> ClientSwapper {
+        var swapper = ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { running(bundle) })
+        swapperHook?(&swapper)
+        return swapper
     }
 
     private func setBinding(_ binding: ClientBinding?, for id: UUID) {
@@ -689,7 +708,7 @@ public final class LauncherModel {
         isLaunching = true
         status = Status(text: "Applying…", kind: .info)
         let running = isGameRunning
-        let swapper = ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { running(bundle) })
+        let swapper = makeSwapper(bundle, running: running)
         let launcher = GameLauncher(bundle: bundle,
                                     writer: CfgWriter(bundle: bundle, isGameRunning: { running(bundle) }),
                                     opener: opener,
@@ -717,4 +736,12 @@ private final class RefreshFlag: @unchecked Sendable {
     private var cancelled = false
     var isCancelled: Bool { lock.withLock { cancelled } }
     func cancel() { lock.withLock { cancelled = true } }
+}
+
+/// Set by the staleness fetch when the server's zip outgrew the cap.
+private final class StalenessBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
 }

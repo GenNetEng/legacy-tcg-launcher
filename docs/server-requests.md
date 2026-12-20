@@ -32,7 +32,7 @@ Opening a listing downloads its JSON once (64 KB cap) and then runs one status c
 Only for a server whose card offers **Apply server patch…**:
 
 - When the user presses **Apply server patch…**, the launcher downloads the patch zip from the profile's own host over https (50 MiB cap; the Revival patch is about 2 MB) and shows what it contains. Nothing is installed until the user agrees.
-- For a profile with an installed patch, the launcher downloads the zip again, once per profile per launcher session, to notice a changed patch.
+- For a profile with an installed patch, the launcher downloads the zip again, once per profile per launcher session, to notice a changed patch. That download is capped at the approved zip's size plus 1 MiB (about 3 MB for the Revival patch); a longer answer counts as a changed patch.
 
 ## What it does not do
 

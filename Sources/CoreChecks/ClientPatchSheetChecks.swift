@@ -39,5 +39,8 @@ func runClientPatchSheetChecks() async {
     check("restore: Cancel is the default", r.cancelTitle == "Cancel" && r.confirmTitle == "Restore original" && r.defaultAction == .cancel)
     check("restore: no reset client update line", !r.body.lowercased().contains("reset client update") && !r.body.contains("Mods"))
     check("restore: singular file", RestoreSheet(fileCount: 1).body.contains("The 1 patched file goes back"))
+    let unknown = RestoreSheet(fileCount: nil)
+    check("restore: unknown count says no number", unknown.body.hasPrefix("The patched files go back to the originals the launcher saved")
+          && !unknown.body.contains(where: { $0.isNumber }) && unknown.accessibilityLabel.contains("Restore original puts the files back"), unknown.body)
     check("restore: accessibility label", r.accessibilityLabel.contains("Restore the original game files?") && r.accessibilityLabel.contains("Cancel"))
 }
