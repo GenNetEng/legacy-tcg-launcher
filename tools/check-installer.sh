@@ -118,6 +118,24 @@ p="$(case_pkg extra "$VERSION")"
 if M_ROOT_HOOK=add_appledouble rebuild extra "$p"; then expect_verify_fails "7  fails on an extra payload file" "$p" "FAIL: unexpected payload entry (payload must be only"
 else bad "7  fails on an extra payload file" "could not derive broken package (real package missing?)"; fi
 
+# 7b. allowed: a ._NAME entry whose NAME is in the payload (xattr carrier, e.g. com.apple.provenance)
+add_paired_appledouble() { : > "$1/keep"; : > "$1/._keep"; }
+p="$(case_pkg paired "$VERSION")"
+if M_ROOT_HOOK=add_paired_appledouble rebuild paired "$p"; then
+    out="$(./package-release.sh --verify-pkg "$p" 2>&1)"; rc=$?
+    # keep/._keep sit beside the app, so the payload check must still reject the stray "keep" file itself
+    if [ "$rc" -ne 0 ] && grep -qF "FAIL: unexpected payload entry (payload must be only" <<<"$out"; then ok "7b stray file beside the app still fails even with a paired ._ entry"
+    else bad "7b stray file beside the app still fails even with a paired ._ entry" "rc=$rc, $(tail -n 1 <<<"$out")"; fi
+else bad "7b stray file beside the app still fails even with a paired ._ entry" "could not derive broken package"; fi
+# 7c. allowed: paired ._NAME inside the app is accepted
+add_inner_pair() { xattr -w com.example.check 1 "$1/Contents/Resources/AppIcon.icns" && codesign --force --sign - "$1"; } # pkgbuild stores the xattr as a paired ._AppIcon.icns
+p="$(case_pkg inner "$VERSION")"
+if M_APP_HOOK=add_inner_pair rebuild inner "$p"; then
+    out="$(./package-release.sh --verify-pkg "$p" 2>&1)"; rc=$?
+    if [ "$rc" -eq 0 ]; then ok "7c a ._NAME entry (xattr carrier) paired with NAME inside the app is accepted"
+    else bad "7c a ._NAME entry (xattr carrier) paired with NAME inside the app is accepted" "rc=$rc, $(tail -n 1 <<<"$out")"; fi
+else bad "7c a ._NAME entry (xattr carrier) paired with NAME inside the app is accepted" "could not derive broken package"; fi
+
 # 8. payload owner not root
 p="$(case_pkg owner "$VERSION")"
 if M_OWNERSHIP=preserve rebuild owner "$p"; then expect_verify_fails "8  fails when payload owner is not root" "$p" "FAIL: payload owner"
