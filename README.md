@@ -24,7 +24,19 @@ This launcher builds on community work. If you want to run a server, use Windows
 
 Releases are beta builds for testers: expect rough edges and report problems as GitHub issues.
 
-Download `PTCGOLauncher-<version>-macos-arm64.zip` from the repository's Releases page and unzip it. Requires Apple silicon and macOS 14 or newer. The app is ad-hoc signed and not notarized, so macOS blocks the first launch: right-click the app and choose Open, or run:
+Requires Apple silicon and macOS 14 or newer.
+
+### Installer (recommended)
+
+1. Download `PTCGOLauncher-<version>-macos-arm64.pkg` from the repository's Releases page. Quit the launcher first if an older copy is running.
+2. Open the package. The installer is unsigned and not notarized, so macOS says it "Not Opened". Click **Done**, then open System Settings > Privacy & Security, scroll to Security, click **Open Anyway** for the package and confirm with Touch ID or your password.
+3. Follow the installer (Continue, Install, then your password). The app is installed in `/Applications`, for all users of the computer. Installing over an older copy replaces the app; your profiles and settings are kept.
+
+Uninstall: drag `/Applications/PTCGOLauncher.app` to the Trash. The installer made the app owned by root, so Finder asks for an administrator password. In Terminal use `sudo rm -rf /Applications/PTCGOLauncher.app`. Uninstalling keeps your profiles and settings in `~/Library/Application Support/PTCGOLauncher`; delete that folder too if you want them gone.
+
+### From the zip
+
+Download `PTCGOLauncher-<version>-macos-arm64.zip` from the same page and unzip it. The app is ad-hoc signed and not notarized, so macOS blocks the first launch: right-click the app and choose Open, or run:
 
 ```
 xattr -dr com.apple.quarantine PTCGOLauncher.app
@@ -32,7 +44,7 @@ xattr -dr com.apple.quarantine PTCGOLauncher.app
 
 On first Play macOS may ask for System Settings > Privacy & Security > App Management, which the launcher needs to edit the game's `cake.cfg`. Allow it, then press Play again.
 
-Check the download against the `.sha256` file on the release page: `shasum -a 256 PTCGOLauncher-<version>-macos-arm64.zip`.
+Check a download against the `.sha256` file next to it on the release page: `shasum -a 256 PTCGOLauncher-<version>-macos-arm64.pkg` (or `.zip`).
 
 **Update check.** At every launch the app makes one read-only request to `raw.githubusercontent.com` for this repository's `latest.json` (the newest published version) and shows a banner if a newer release exists. Nothing about you or your servers is sent, and it never downloads or installs anything: **View release** opens the release page in your browser. Details: [user guide, Updates](docs/user-guide.md#updates).
 
@@ -50,8 +62,9 @@ Note: in a File Provider folder (e.g. `~/Documents`) macOS re-adds a `com.apple.
 ## Package a release
 
 ```
-./package-release.sh                 # build, zip, verify, write dist/release/*.zip and .sha256
+./package-release.sh                 # build, zip and pkg, verify, write dist/release/*.zip, *.pkg and .sha256
 ./package-release.sh --verify ZIP    # check an existing zip
+./package-release.sh --verify-pkg PKG  # check an existing installer package
 ```
 
-`--skip-build` packages the existing `dist/PTCGOLauncher.app`. The script never uploads. It checks that the signature survives extraction with both `unzip` and `ditto`, that the zip has no `._*` entries, that the binary is arm64, and that the zip's version matches the app's. Publish by hand with `gh release create`.
+`--skip-build` packages the existing `dist/PTCGOLauncher.app`. The script never uploads. It checks that the signature survives extraction with both `unzip` and `ditto`, that the zip has no `._*` entries, that the binary is arm64, and that the zip's version matches the app's. It also builds the installer package (`tools/installer/`) and verifies it: installs only the app to `/Applications` as root, valid signature, arm64, requires Apple silicon and macOS 14. Publish by hand with `gh release create`.

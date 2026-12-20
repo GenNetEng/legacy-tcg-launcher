@@ -59,3 +59,36 @@ func runDocsChecks() {
     check("docs: guide never tells the owner to reset the client update in game", !guide.lowercased().contains("reset client update"))
     check("docs: no doc names GenNetEng as an author", !(readme + guide).localizedCaseInsensitiveContains("by GenNetEng"))
 }
+
+/// MVP 0.9.0 installer plan item 4 (#150): docs lead with the package, say how to uninstall and where data lives,
+/// never send a package user to `xattr`, and `docs/releasing.md` lists both assets and the Welcome-text reminder.
+func runInstallerDocsChecks() {
+    func read(_ path: String) -> String { (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" }
+    let readme = read("README.md"), guide = read("docs/user-guide.md"), releasing = read("docs/releasing.md")
+    let welcome = read("tools/installer/resources/welcome.html")
+    let zipHeading = "### From the zip"
+    let installStart = readme.range(of: "## Install from a release")
+    let zipStart = readme.range(of: zipHeading)
+    let packageText: String = {
+        guard let s = installStart, let z = zipStart, s.upperBound < z.lowerBound else { return "" }
+        return String(readme[s.upperBound..<z.lowerBound])
+    }()
+    check("installer docs: README has a package section before a zip section", !packageText.isEmpty)
+    check("installer docs: README names the package filename pattern", packageText.contains("PTCGOLauncher-<version>-macos-arm64.pkg"))
+    check("installer docs: README walks through Open Anyway", packageText.contains("Open Anyway") && packageText.contains("Privacy & Security"))
+    check("installer docs: README says where it installs and to quit first", packageText.contains("/Applications") && packageText.localizedCaseInsensitiveContains("quit"))
+    check("installer docs: README says how to uninstall (Trash, admin password, sudo fallback)",
+          packageText.contains("Trash") && packageText.contains("administrator") && packageText.contains("sudo rm -rf /Applications/PTCGOLauncher.app"))
+    check("installer docs: README gives the data folder and says uninstall keeps it",
+          packageText.contains("~/Library/Application Support/PTCGOLauncher") && packageText.contains("keeps"))
+    check("installer docs: no instruction tells a package user to run xattr", !packageText.contains("xattr"))
+    check("installer docs: README keeps the zip route and its xattr fallback after the zip heading",
+          zipStart.map { readme[$0.upperBound...].contains("xattr -dr com.apple.quarantine") } ?? false)
+    check("installer docs: user guide points to the installer and Open Anyway", guide.contains(".pkg") && guide.contains("Open Anyway"))
+    check("installer docs: releasing.md lists the zip, the package and a .sha256 for each",
+          releasing.contains(".zip") && releasing.contains(".pkg") && releasing.contains("<file>.sha256"))
+    check("installer docs: releasing.md reminds to update the Welcome text when leaving pre-release",
+          releasing.contains("tools/installer/resources/welcome.html") && releasing.contains("pre-release"))
+    check("installer docs: Welcome text points to Open Anyway, not right-click",
+          welcome.contains("Open Anyway") && !welcome.localizedCaseInsensitiveContains("right-click"))
+}
