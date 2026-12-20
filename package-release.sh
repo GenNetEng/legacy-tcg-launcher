@@ -52,32 +52,38 @@ verify_zip() {
 # the distribution requires Apple silicon and macOS 14 and carries the Welcome screen, and there is
 # no scripts directory (a postinstall ships only after the owner's experiment, plan item 3b).
 verify_pkg() {
-    local pkg="$1" name fver tmp comp info app archs v
+    local pkg="$1" name fver comp info app archs v bom
     [ -f "$pkg" ] || { echo "no such file: $pkg" >&2; return 1; }
     name="$(basename "$pkg")"
     case "$name" in
         "$APP_NAME"-*-macos-arm64.pkg) fver="${name#"$APP_NAME"-}"; fver="${fver%-macos-arm64.pkg}" ;;
         *) echo "FAIL: unexpected package filename $name" >&2; return 1 ;;
     esac
-    tmp="$(mktemp -d "${TMPDIR:-/tmp}/ptcgo-verify-pkg.XXXXXX")"
-    trap '[ -z "${tmp:-}" ] || rm -rf "$tmp"' EXIT
-    pkgutil --expand-full "$pkg" "$tmp/x" >/dev/null || { echo "FAIL: package does not expand" >&2; return 1; }
-    grep -q 'hostArchitectures="arm64"' "$tmp/x/Distribution" || { echo "FAIL: distribution does not require arm64" >&2; return 1; }
-    grep -Eq 'os-version[^>]*min="14(\.0)?"' "$tmp/x/Distribution" || { echo "FAIL: distribution does not require macOS 14" >&2; return 1; }
-    [ -f "$tmp/x/Resources/welcome.html" ] || { echo "FAIL: package has no Welcome screen" >&2; return 1; }
-    comp="$(find "$tmp/x" -maxdepth 1 -name '*.pkg' | head -n 1)"
-    [ -n "$comp" ] || { echo "FAIL: no component package inside" >&2; return 1; }
+    pkgtmp="$(mktemp -d "${TMPDIR:-/tmp}/ptcgo-verify-pkg.XXXXXX")"
+    trap '[ -z "${pkgtmp:-}" ] || rm -rf "$pkgtmp"; [ -z "${tmp:-}" ] || rm -rf "$tmp"' EXIT
+    pkgutil --expand-full "$pkg" "$pkgtmp/x" >/dev/null || { echo "FAIL: package does not expand" >&2; return 1; }
+    grep -q 'hostArchitectures="arm64"' "$pkgtmp/x/Distribution" || { echo "FAIL: distribution does not require arm64" >&2; return 1; }
+    grep -Eq 'os-version[^>]*min="14(\.0)?"' "$pkgtmp/x/Distribution" || { echo "FAIL: distribution does not require macOS 14" >&2; return 1; }
+    [ -f "$pkgtmp/x/Resources/welcome.html" ] || { echo "FAIL: package has no Welcome screen" >&2; return 1; }
+    [ "$(find "$pkgtmp/x" -maxdepth 1 -name '*.pkg' | wc -l | tr -d ' ')" = "1" ] \
+        || { echo "FAIL: package must contain exactly one component" >&2; return 1; }
+    comp="$(find "$pkgtmp/x" -maxdepth 1 -name '*.pkg')"
     [ ! -e "$comp/Scripts" ] || { echo "FAIL: unexpected scripts directory in package" >&2; return 1; }
     info="$comp/PackageInfo"
     [ "$(xmllint --xpath 'string(/pkg-info/@install-location)' "$info")" = "/Applications" ] \
         || { echo "FAIL: install location is not /Applications" >&2; return 1; }
+    [ "$(xmllint --xpath 'string(/pkg-info/@relocatable)' "$info")" = "false" ] \
+        && [ -z "$(xmllint --xpath '/pkg-info/relocate/*' "$info" 2>/dev/null)" ] \
+        || { echo "FAIL: component is relocatable" >&2; return 1; }
     v="$(xmllint --xpath 'string(/pkg-info/@version)' "$info")"
-    [ "$v" = "$fver" ] || { echo "FAIL: version mismatch: package version $v, filename $fver" >&2; return 1; }
+    [ "$v" = "$fver" ] || { echo "FAIL: version mismatch (package version $v, filename $fver)" >&2; return 1; }
     # The BOM lists every payload entry (pkgbuild may leave ._* files out of the extracted payload but
     # still record them), so judge the payload by it: only the app. pkgbuild stores a file's extended
     # attributes (e.g. com.apple.provenance, which macOS adds and a process cannot always remove) as
     # a ._NAME entry; that is allowed only when NAME itself is in the payload. Any other ._ entry fails.
-    if lsbom -s "$comp/Bom" | awk -v app="./$APP_NAME.app" '
+    bom="$(lsbom -s "$comp/Bom")" || { echo "FAIL: payload Bom unreadable" >&2; return 1; }
+    [ -n "$bom" ] || { echo "FAIL: payload Bom empty" >&2; return 1; }
+    if awk -v app="./$APP_NAME.app" '
         { path[NR] = $0; seen[$0] = 1 }
         END {
             for (i = 1; i <= NR; i++) {
@@ -87,12 +93,16 @@ verify_pkg() {
                 if (p != "." && p != app && index(p, app "/") != 1) bad = 1
             }
             exit !bad
-        }'; then
+        }' <<<"$bom"; then
         echo "FAIL: unexpected payload entry (payload must be only $APP_NAME.app)" >&2; return 1
     fi
-    [ -d "$comp/Payload/$APP_NAME.app" ] || { echo "FAIL: unexpected payload entry (no $APP_NAME.app)" >&2; return 1; }
+    if [ "$(find "$comp/Payload" -mindepth 1 -maxdepth 1 ! -name '._*' | wc -l | tr -d ' ')" != "1" ]; then
+        echo "FAIL: unexpected payload entry (extracted payload must be only $APP_NAME.app)" >&2; return 1
+    fi
+    [ -d "$comp/Payload/$APP_NAME.app" ] || { echo "FAIL: payload has no $APP_NAME.app" >&2; return 1; }
     # Owner root (uid 0); group root or admin (80).
-    if lsbom -p fug "$comp/Bom" | awk -F'\t' '($2 != 0) || ($3 != 0 && $3 != 80) {bad=1} END {exit !bad}'; then
+    bom="$(lsbom -p fug "$comp/Bom")" || { echo "FAIL: payload Bom unreadable" >&2; return 1; }
+    if awk -F'\t' '($2 != 0) || ($3 != 0 && $3 != 80) {bad=1} END {exit !bad}' <<<"$bom"; then
         echo "FAIL: payload owner is not root" >&2; return 1
     fi
     app="$comp/Payload/$APP_NAME.app"
@@ -100,7 +110,7 @@ verify_pkg() {
     archs="$(lipo -archs "$app/Contents/MacOS/$APP_NAME")"
     [ "$archs" = "arm64" ] || { echo "FAIL: expected arm64, got '$archs'" >&2; return 1; }
     VERIFIED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
-    [ "$VERIFIED_VERSION" = "$fver" ] || { echo "FAIL: version mismatch: app version $VERIFIED_VERSION, filename $fver" >&2; return 1; }
+    [ "$VERIFIED_VERSION" = "$fver" ] || { echo "FAIL: version mismatch (app version $VERIFIED_VERSION, filename $fver)" >&2; return 1; }
 }
 
 # Build the installer package from $1 (an app bundle) at $2, in a staging dir.
@@ -108,7 +118,9 @@ build_pkg() {
     local app="$1" out="$2" id version stage
     id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist").pkg"
     version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+    case "$id$version" in *[!A-Za-z0-9.-]*) echo "FAIL: bundle id or version has unexpected characters" >&2; return 1 ;; esac
     stage="$(mktemp -d "${TMPDIR:-/tmp}/ptcgo-pkg.XXXXXX")"
+    trap 'rm -rf "$stage"' RETURN
     mkdir "$stage/root" "$stage/pkgs"
     ditto --norsrc --noextattr --noqtn "$app" "$stage/root/$APP_NAME.app"
     pkgbuild --root "$stage/root" --component-plist tools/installer/component.plist \
@@ -118,7 +130,6 @@ build_pkg() {
     rm -f "$out"
     productbuild --distribution "$stage/distribution.xml" --resources tools/installer/resources \
         --package-path "$stage/pkgs" "$out" >/dev/null
-    rm -rf "$stage"
 }
 
 if [ "${1:-}" = "--verify-pkg" ]; then

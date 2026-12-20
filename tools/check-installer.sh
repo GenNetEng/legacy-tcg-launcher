@@ -48,24 +48,27 @@ else bad "2  --verify-pkg passes on the real package" "rc=$rc, $(tail -n 1 <<<"$
 #   M_ROOT_HOOK  function run with the staging root (adds files beside the app)
 #   M_LOCATION   install location (default /Applications)
 #   M_OWNERSHIP  recommended (default, root-owned) or preserve (current user)
+#   M_PKG_VERSION  package version (default: the app version)
+#   M_DUP_COMPONENT  set to add a second component package
 #   M_SCRIPTS    directory passed to pkgbuild --scripts
 rebuild() {
     local out="$2" dir="$WORK/rb-$1" root comp
     rm -rf "$dir"; mkdir -p "$dir/root"
     root="$dir/root"
     ditto --norsrc --noextattr --noqtn "$APP" "$root/$APP_NAME.app"
-    [ -z "${M_APP_HOOK:-}" ] || "$M_APP_HOOK" "$root/$APP_NAME.app"
-    [ -z "${M_ROOT_HOOK:-}" ] || "$M_ROOT_HOOK" "$root"
+    [ -z "${M_APP_HOOK:-}" ] || "$M_APP_HOOK" "$root/$APP_NAME.app" || return 1
+    [ -z "${M_ROOT_HOOK:-}" ] || "$M_ROOT_HOOK" "$root" || return 1
     pkgutil --expand "$PKG" "$dir/x" 2>/dev/null || return 1
     comp="$(find "$dir/x" -maxdepth 1 -name '*.pkg' | head -n 1)"
     [ -n "$comp" ] || return 1
     local id version args
     id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist").pkg"
-    args=(--root "$root" --identifier "$id" --version "$VERSION" --install-location "${M_LOCATION:-/Applications}" --ownership "${M_OWNERSHIP:-recommended}")
+    args=(--root "$root" --component-plist tools/installer/component.plist --identifier "$id" --version "${M_PKG_VERSION:-$VERSION}" --install-location "${M_LOCATION:-/Applications}" --ownership "${M_OWNERSHIP:-recommended}")
     [ -z "${M_SCRIPTS:-}" ] || args+=(--scripts "$M_SCRIPTS")
     pkgbuild "${args[@]}" "$dir/comp.pkg" >/dev/null 2>&1 || return 1
     rm -rf "$comp"
     pkgutil --expand "$dir/comp.pkg" "$comp" || return 1
+    [ -z "${M_DUP_COMPONENT:-}" ] || cp -R "$comp" "$dir/x/second.pkg"
     pkgutil --flatten "$dir/x" "$out" >/dev/null 2>&1
 }
 
@@ -80,10 +83,20 @@ case_pkg() { # name filename-version
     echo "$WORK/$APP_NAME-$2-macos-arm64.pkg"
 }
 
-# 3. version differs from filename
+# 3. version differs from filename (package version also differs)
 p="$(case_pkg ver 9.9.9)"
-if rebuild ver "$p"; then expect_verify_fails "3  fails when app version differs from filename" "$p" "FAIL: version mismatch"
-else bad "3  fails when app version differs from filename" "could not derive broken package (real package missing?)"; fi
+if rebuild ver "$p"; then expect_verify_fails "3  fails when versions differ from filename" "$p" "FAIL: version mismatch"
+else bad "3  fails when versions differ from filename" "could not derive broken package (real package missing?)"; fi
+
+# 3a. package version equals filename but the app version differs: the app-version check alone must catch it
+p="$(case_pkg appver 9.9.9)"
+if M_PKG_VERSION=9.9.9 rebuild appver "$p"; then expect_verify_fails "3a fails when only the app version differs" "$p" "FAIL: version mismatch (app version"
+else bad "3a fails when only the app version differs" "could not derive broken package (real package missing?)"; fi
+
+# 3b. second component package
+p="$(case_pkg dup "$VERSION")"
+if M_DUP_COMPONENT=1 rebuild dup "$p"; then expect_verify_fails "3b fails on a second component package" "$p" "FAIL: package must contain exactly one component"
+else bad "3b fails on a second component package" "could not derive broken package (real package missing?)"; fi
 
 # 4. Intel-only app
 p="$(case_pkg intel "$VERSION")"
@@ -102,7 +115,7 @@ else bad "6  fails when installing outside /Applications" "could not derive brok
 
 # 7. extra payload file
 p="$(case_pkg extra "$VERSION")"
-if M_ROOT_HOOK=add_appledouble rebuild extra "$p"; then expect_verify_fails "7  fails on an extra payload file" "$p" "FAIL: unexpected payload entry"
+if M_ROOT_HOOK=add_appledouble rebuild extra "$p"; then expect_verify_fails "7  fails on an extra payload file" "$p" "FAIL: unexpected payload entry (payload must be only"
 else bad "7  fails on an extra payload file" "could not derive broken package (real package missing?)"; fi
 
 # 8. payload owner not root
