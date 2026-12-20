@@ -6,19 +6,52 @@ public struct Release: Equatable, Sendable {
     public let url: URL
 }
 
-/// Parses `latest.json` as data: `{"version": "0.8.0", "url": "<repo>/releases/tag/v0.8.0"}`. Only those two fields are used, and both are validated.
+/// Release channels in latest.json, from most to least settled. A build follows its own channel and every more settled one.
+public enum UpdateChannel: String, CaseIterable, Sendable {
+    case stable, rc, dev
+
+    /// The channel a version belongs to: no pre-release part = stable, `-rc...` = rc, anything else (`-dev...`, alpha, beta) = dev.
+    public static func of(_ v: SemVer) -> UpdateChannel {
+        guard let first = v.pre.first else { return .stable }
+        return first == "rc" ? .rc : .dev
+    }
+
+    /// Channels an installed build of this channel looks at.
+    var followed: [UpdateChannel] {
+        switch self {
+        case .stable: [.stable]
+        case .rc: [.stable, .rc]
+        case .dev: [.stable, .rc, .dev]
+        }
+    }
+}
+
+/// Parses `latest.json` as data. Shape: `{"stable": {"version": "0.8.0", "url": "<repo>/releases/tag/v0.8.0"}, "rc": {...}, "dev": {...}}`,
+/// every channel optional. Only version and url of the followed channels are used, and both are validated per entry.
 public enum ReleaseFeed {
     /// A release page must live under this prefix (https, this repository) before it is ever opened.
     public static let releasesURLPrefix = HelpLinks.repo + "/releases/"
 
-    /// The release named by the file, or nil for anything else: not an object, no or unparseable version (a leading v is refused),
-    /// or a link that is not exactly this repository's page for tag `v<version>`.
-    public static func latest(from data: Data) -> Release? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+    /// One entry: nil unless the version parses canonically (no leading v), belongs to the channel it is listed under,
+    /// and the link is exactly this repository's page for tag `v<version>`.
+    static func entry(_ raw: Any?, channel: UpdateChannel) -> Release? {
+        guard let object = raw as? [String: Any],
               let text = object["version"] as? String, let version = SemVer.parse(text), text == version.description,
+              UpdateChannel.of(version) == channel,
               let link = object["url"] as? String,
               let url = allowedURL(link, tag: "v" + version.description) else { return nil }
         return Release(version: version, url: url)
+    }
+
+    /// The highest valid release among the channels `installed` follows. A bad entry is skipped without hiding the others.
+    public static func latest(from data: Data, installed: SemVer) -> Release? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var best: Release?
+        for channel in UpdateChannel.of(installed).followed {
+            guard let r = entry(object[channel.rawValue], channel: channel) else { continue }
+            if best == nil || r.version > best!.version { best = r }
+        }
+        return best
     }
 
     /// Only `<repo>/releases/tag/<tag>` for the release's own tag: no dot segments, escapes, backslashes, userinfo, port, query or fragment.
@@ -60,7 +93,7 @@ public enum UpdateResult: Equatable, Sendable {
 
 /// Fetches `latest.json` once and compares it with the installed version. Never throws.
 public struct UpdateChecker: Sendable {
-    /// `latest.json` on the repository's main branch. It is updated when a release is published (see docs/releasing.md).
+    /// `latest.json` (channels stable, rc, dev) on the repository's main branch. It is updated when a release is published (see docs/releasing.md).
     public static let feedURL = URL(string: HelpLinks.repo.replacingOccurrences(of: "https://github.com/", with: "https://raw.githubusercontent.com/") + "/main/latest.json")!
     public static let timeout: TimeInterval = 5
     public static let maxBytes = 256 * 1024
@@ -82,7 +115,7 @@ public struct UpdateChecker: Sendable {
         default: return .failed(.unavailable)
         }
         guard response.finalURL == Self.feedURL, response.body.count <= Self.maxBytes,
-              let latest = ReleaseFeed.latest(from: response.body) else { return .failed(.unexpectedReply) }
+              let latest = ReleaseFeed.latest(from: response.body, installed: current) else { return .failed(.unexpectedReply) }
         return latest.version > current
             ? .available(version: latest.version.description, url: latest.url)
             : .upToDate(installed: current.description)

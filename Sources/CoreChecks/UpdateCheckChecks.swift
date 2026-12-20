@@ -38,10 +38,13 @@ final class FakeUpdateTransport: UpdateTransport, @unchecked Sendable {
 
 private let repoReleases = "https://github.com/GenNetEng/legacy-tcg-launcher/releases"
 
-/// A latest.json body.
-private func latest(_ version: String, url: String? = nil) -> Data {
-    Data(#"{"version":"\#(version)","url":"\#(url ?? repoReleases + "/tag/v" + version)"}"#.utf8)
+/// A latest.json body with one entry, under the channel the version belongs to (or `channel`).
+private func latest(_ version: String, channel: String? = nil, url: String? = nil) -> Data {
+    let key = channel ?? (SemVer.parse(version).map { UpdateChannel.of($0).rawValue } ?? "stable")
+    return Data(#"{"\#(key)":{"version":"\#(version)","url":"\#(url ?? repoReleases + "/tag/v" + version)"}}"#.utf8)
 }
+private func entry(_ key: String, _ version: String) -> String { #""\#(key)":{"version":"\#(version)","url":"\#(repoReleases)/tag/v\#(version)"}"# }
+private func file(_ entries: String...) -> Data { Data(("{" + entries.joined(separator: ",") + "}").utf8) }
 
 private func v(_ s: String) -> SemVer? { SemVer.parse(s) }
 
@@ -64,11 +67,27 @@ func runSemVerChecks() {
 }
 
 func runReleaseFeedChecks() {
-    func ver(_ d: Data) -> String? { ReleaseFeed.latest(from: d).map { $0.version.description } }
+    func ver(_ d: Data, installed: String = "0.7.0") -> String? { ReleaseFeed.latest(from: d, installed: v(installed)!).map { $0.version.description } }
     check("latest.json: version and url read", ver(latest("0.8.0")) == "0.8.0"
-          && ReleaseFeed.latest(from: latest("0.8.0"))?.url.absoluteString == repoReleases + "/tag/v0.8.0")
-    check("latest.json: pre-release version accepted", ver(latest("0.8.0-rc.1")) == "0.8.0-rc.1")
-    check("latest.json: extra fields ignored", ver(Data(#"{"version":"0.8.0","url":"\#(repoReleases)/tag/v0.8.0","notes":"x","min":"0.1.0"}"#.utf8)) == "0.8.0")
+          && ReleaseFeed.latest(from: latest("0.8.0"), installed: v("0.7.0")!)?.url.absoluteString == repoReleases + "/tag/v0.8.0")
+    check("latest.json: extra fields and channels ignored", ver(Data(#"{"stable":{"version":"0.8.0","url":"\#(repoReleases)/tag/v0.8.0","notes":"x"},"beta":{}}"#.utf8)) == "0.8.0")
+
+    // channels: a build follows its own channel and every more settled one
+    let all = file(entry("stable", "0.8.0"), entry("rc", "0.9.0-rc.1"), entry("dev", "0.9.0-dev.4"))
+    check("channel of: stable, rc, dev, other pre-release", UpdateChannel.of(v("0.8.0")!) == .stable && UpdateChannel.of(v("0.9.0-rc.2")!) == .rc
+          && UpdateChannel.of(v("0.9.0-dev.1")!) == .dev && UpdateChannel.of(v("0.9.0-beta.1")!) == .dev)
+    check("channels: stable build sees stable only", ver(all, installed: "0.7.0") == "0.8.0")
+    check("channels: rc build sees rc and stable, highest wins", ver(all, installed: "0.8.0-rc.1") == "0.9.0-rc.1")
+    check("channels: dev build sees all, highest wins (rc sorts above dev of the same version)", ver(all, installed: "0.8.0-dev.2") == "0.9.0-rc.1")
+    check("channels: dev build gets a dev release when it is the highest", ver(file(entry("stable", "0.8.0"), entry("dev", "0.10.0-dev.1")), installed: "0.9.0-dev.2") == "0.10.0-dev.1")
+    check("channels: rc user is moved to the final release", ver(file(entry("stable", "0.9.0"), entry("rc", "0.9.0-rc.3")), installed: "0.9.0-rc.1") == "0.9.0")
+    check("channels: dev entry never shown to a stable build", ver(file(entry("dev", "0.9.0-dev.1")), installed: "0.8.0") == nil)
+    check("channels: rc entry never shown to a stable build", ver(file(entry("rc", "0.9.0-rc.1")), installed: "0.8.0") == nil)
+    check("channels: a bad entry does not hide a good one",
+          ver(file(entry("stable", "0.8.0"), #""rc":{"version":"nope","url":"x"}"#), installed: "0.8.0-rc.1") == "0.8.0")
+    check("channels: version listed under the wrong channel rejected", ver(latest("0.9.0-rc.1", channel: "stable")) == nil && ver(latest("0.9.0", channel: "rc"), installed: "0.8.0-rc.1") == nil)
+    check("channels: stable entry with a pre-release version rejected", ver(latest("0.9.0-dev.1", channel: "stable")) == nil)
+
     check("latest.json: url outside this repo rejected", ver(latest("9.0.0", url: "https://evil.example/releases/tag/v9.0.0")) == nil)
     check("latest.json: other github repo rejected", ver(latest("9.0.0", url: "https://github.com/someone/else/releases/tag/v9.0.0")) == nil)
     check("latest.json: http url rejected", ver(latest("9.0.0", url: "http://github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v9.0.0")) == nil)
@@ -76,13 +95,14 @@ func runReleaseFeedChecks() {
     check("latest.json: url with userinfo rejected", ver(latest("9.0.0", url: "https://x@github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v9.0.0")) == nil)
     check("latest.json: url for another tag rejected", ver(latest("9.0.0", url: repoReleases + "/tag/v0.1.0")) == nil)
     check("latest.json: url without a tag rejected", ver(latest("9.0.0", url: repoReleases)) == nil)
-    check("latest.json: leading v in version refused", ver(Data(#"{"version":"v0.8.0","url":"\#(repoReleases)/tag/v0.8.0"}"#.utf8)) == nil)
-    check("latest.json: unparseable version refused", ver(latest("banana", url: repoReleases + "/tag/vbanana")) == nil)
+    check("latest.json: leading v in version refused", ver(Data(#"{"stable":{"version":"v0.8.0","url":"\#(repoReleases)/tag/v0.8.0"}}"#.utf8)) == nil)
+    check("latest.json: unparseable version refused", ver(latest("banana", channel: "stable", url: repoReleases + "/tag/vbanana")) == nil)
     check("latest.json: array instead of object -> none", ver(Data(#"[{"version":"0.8.0"}]"#.utf8)) == nil)
+    check("latest.json: old single-entry shape -> none", ver(Data(#"{"version":"0.8.0","url":"\#(repoReleases)/tag/v0.8.0"}"#.utf8)) == nil)
     check("latest.json: error body -> none", ver(Data(#"{"message":"Not Found"}"#.utf8)) == nil)
     check("latest.json: garbage / empty -> none", ver(Data("not json".utf8)) == nil && ver(Data()) == nil)
-    check("latest.json: missing fields -> none", ver(Data(#"{"version":"0.8.0"}"#.utf8)) == nil && ver(Data(#"{"url":"x"}"#.utf8)) == nil)
-    check("latest.json: wrong types -> none", ver(Data(#"{"version":8,"url":null}"#.utf8)) == nil)
+    check("latest.json: missing fields -> none", ver(Data(#"{"stable":{"version":"0.8.0"}}"#.utf8)) == nil && ver(Data(#"{"stable":{"url":"x"}}"#.utf8)) == nil)
+    check("latest.json: wrong types -> none", ver(Data(#"{"stable":{"version":8,"url":null}}"#.utf8)) == nil && ver(Data(#"{"stable":"0.8.0"}"#.utf8)) == nil)
     check("latest.json: release prefix and feed URL derive from the Help links repo",
           ReleaseFeed.releasesURLPrefix == HelpLinks.repo + "/releases/"
           && UpdateChecker.feedURL.absoluteString == "https://raw.githubusercontent.com/GenNetEng/legacy-tcg-launcher/main/latest.json"
@@ -92,12 +112,11 @@ func runReleaseFeedChecks() {
         check("latest.json: rejects url with \(name)", ver(latest("9.0.0", url: repoReleases + u)) == nil)
     }
     // The file shipped in the repo must itself be valid and move together with the app's version (both change in the release PR).
-    let shipped = (try? Data(contentsOf: URL(fileURLWithPath: "latest.json"))) ?? Data()
     let script = (try? String(contentsOfFile: "build-app.sh", encoding: .utf8)) ?? ""
     let appVersion = script.split(separator: "\n").first { $0.hasPrefix("VERSION=\"") }.flatMap { SemVer.parse(String($0.dropFirst(9).dropLast())) }
-    check("latest.json in the repo parses", ReleaseFeed.latest(from: shipped) != nil)
-    check("latest.json in the repo equals build-app.sh VERSION",
-          ReleaseFeed.latest(from: shipped).map { l in appVersion.map { l.version == $0 } ?? false } ?? false)
+    let shipped = (try? Data(contentsOf: URL(fileURLWithPath: "latest.json"))) ?? Data()
+    check("latest.json in the repo: the channel of VERSION parses and equals it",
+          appVersion.flatMap { app in ReleaseFeed.latest(from: shipped, installed: app) }.map { $0.version } == appVersion)
 }
 
 // MARK: item 3 checker
