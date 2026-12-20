@@ -17,7 +17,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 ### Known limitations
 - Not verified by hand in the packaged app: the Check for Updates… menu item and its alerts, the popover close button and docs link, **Later** and **View release**, and the up-to-date path against the live file. The banner itself was verified from a temporary 0.0.1 build against the feed.
 - `latest.json` changes in the release PR and goes live on `main` on merge, so a release must be published right after the merge (a tag workflow is #115).
-- No minimum supported version yet (#114). Review follow-ups for the bump tool are in #116.
+- No minimum supported version yet (#114). Review follow-ups for the bump tool are #119 to #123.
 - Still ad-hoc signed and not notarized; Apple silicon, macOS 14 or newer.
 
 ## [0.7.1] - 2026-12-19
