@@ -145,6 +145,34 @@ func runClientPatchModelChecks() async {
         check("model: Play still launches after a failed patch", st.text.hasPrefix("Launched Srv"), st.text)
     } else { check("model: rig drop", false) }
 
+    // #149: a failed Apply does not leave an orphan variant
+    if let r = await MainActor.run(body: { rig(tA, dropDLL: true) }) {
+        await r.model.requestPatchOffer(); await r.model.confirmPatch()
+        let s = await MainActor.run { (r.model.patchError, r.model.selectedProfile?.clientBinding) }
+        check("model: failed Apply removes the variant it just stored", s.0 != nil && s.1 == nil && storeEmpty(r.dir), "\(ClientVariantStore(directory: r.dir.appendingPathComponent("clients")).allRecords().count) stored")
+    } else { check("model: rig orphan", false) }
+    if let r = await MainActor.run(body: { rig(tA) }) {
+        await r.model.requestPatchOffer(); await r.model.confirmPatch()
+        await r.model.restoreOriginalClient() // binding cleared, variant stays in the store
+        try? FileManager.default.removeItem(at: r.bundle.root.appendingPathComponent("Contents/Resources/Data/Managed/core.dll"))
+        await r.model.requestPatchOffer(); await r.model.confirmPatch()
+        let s = await MainActor.run { (r.model.patchError, r.model.selectedProfile?.clientBinding) }
+        check("model: failed Apply keeps a variant that was stored before", s.0 != nil && s.1 == nil && ClientVariantStore(directory: r.dir.appendingPathComponent("clients")).allRecords().count == 1)
+    } else { check("model: rig orphan kept", false) }
+    if let r = await MainActor.run(body: { rig(tA, dropDLL: true) }) {
+        await r.model.requestPatchOffer()
+        let offerSHA = await MainActor.run { r.model.pendingOffer?.patch.zipSHA256 ?? "" }
+        let ps = ProfileStore(directory: r.dir)
+        if var other = try? ps.create(name: "Other", config: CakeConfig(hostname: patchTestHost, versionURL: "https://\(patchTestHost)/", assetURL: "https://\(patchTestHost)/")) {
+            other.clientBinding = ClientBinding(build: 5840, zipSHA256: offerSHA, serverHost: "https://\(patchTestHost)")
+            try? ps.update(other)
+        }
+        await MainActor.run { r.model.load(); r.model.select(r.profile.id) }
+        await r.model.requestPatchOffer(); await r.model.confirmPatch()
+        let s = await MainActor.run { (r.model.patchError, r.model.selectedProfile?.clientBinding) }
+        check("model: failed Apply keeps a variant another profile is bound to", s.0 != nil && s.1 == nil && ClientVariantStore(directory: r.dir.appendingPathComponent("clients")).allRecords().count == 1, "\(String(describing: s.0))")
+    } else { check("model: rig orphan bound", false) }
+
     // offer fetch failures: error status, no state change
     for (name, rt) in [("network", [String: FakeProbeTransport.Route]()),
                        ("no link", ["/patch/manifest.json": .reply(status: 200, body: #"{"LatestMacClientVersion":5840}"#)]),

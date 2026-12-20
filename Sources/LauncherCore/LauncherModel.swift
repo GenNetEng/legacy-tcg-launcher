@@ -210,6 +210,8 @@ public final class LauncherModel {
         if isGameRunning(bundle) { patchError = .gameRunning; status = StatusMessages.gameRunning; return }
         pendingOffer = nil // the consent was given for this attempt only; Try again asks again
         let previous = profile.clientBinding
+        let sha = offer.patch.zipSHA256
+        let storedBefore = clientStore.record(sha256: sha) != nil
         isPatching = true
         defer { isPatching = false; readInstalledBuild() }
         do {
@@ -219,7 +221,7 @@ public final class LauncherModel {
             status = Status(text: "Couldn't save the server patch approval.", kind: .error)
             return
         }
-        let running = isGameRunning, sha = offer.patch.zipSHA256
+        let running = isGameRunning
         let swapper = ClientSwapper(bundle: bundle, store: clientStore, isGameRunning: { running(bundle) })
         do {
             try await Task.detached { try swapper.install(sha256: sha) }.value
@@ -227,6 +229,8 @@ public final class LauncherModel {
             status = Status(text: "Client patch installed (build \(offer.build)).", kind: .info)
         } catch {
             setBinding(previous, for: profile.id) // a failed Review keeps the patch that was already working
+            // #149: drop the variant this attempt stored unless it was there before or any profile still names it.
+            if !storedBefore, !profiles.contains(where: { $0.clientBinding?.zipSHA256 == sha }) { try? clientStore.remove(sha256: sha) }
             patchError = error as? ClientSwapError ?? .io
         }
     }
