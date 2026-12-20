@@ -45,8 +45,13 @@ public struct RestoreSheet: Equatable, Sendable {
     public let defaultAction = SheetDefault.cancel
     public let accessibilityLabel: String
 
-    public init(fileCount: Int) {
-        let files = fileCount == 1 ? "The 1 patched file goes back" : "The \(fileCount) patched files go back"
+    public init(fileCount: Int?) {
+        let files: String
+        switch fileCount {
+        case 1?: files = "The 1 patched file goes back"
+        case let n?: files = "The \(n) patched files go back"
+        case nil: files = "The patched files go back"
+        }
         body = "\(files) to the originals the launcher saved before patching. "
             + "This server's profile will no longer work until you apply its patch again."
         accessibilityLabel = "\(title) \(body) Cancel is the default; Restore original puts the files back."

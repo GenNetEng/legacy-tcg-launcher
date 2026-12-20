@@ -82,6 +82,14 @@ public struct ClientVariantStore: Sendable {
         do { try FileManager.default.removeItem(at: dir) } catch CocoaError.fileNoSuchFile { return } catch { throw VariantStoreError.io }
     }
 
+    /// Size in bytes of the stored zip, nil when it is not there.
+    public func zipSize(sha256 sha: String) -> Int? {
+        guard let dir = try? variantDir(sha),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("patch.zip").path),
+              let n = attrs[.size] as? Int else { return nil }
+        return n
+    }
+
     public func record(sha256 sha: String) -> VariantRecord? {
         guard let dir = try? variantDir(sha), let data = readRegularFile(dir.appendingPathComponent("variant.json"), maxBytes: 1 << 20) else { return nil }
         let dec = JSONDecoder()

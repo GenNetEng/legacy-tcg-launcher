@@ -145,6 +145,77 @@ func runClientPatchModelChecks() async {
         check("model: Play still launches after a failed patch", st.text.hasPrefix("Launched Srv"), st.text)
     } else { check("model: rig drop", false) }
 
+    // #145: the staleness download is capped near the approved zip's size
+    do {
+        let t = FakeProbeTransport(routes: patchTestRoutes(zipA))
+        if let r = await MainActor.run(body: { rig(t) }) {
+            await r.model.requestPatchOffer(); await r.model.confirmPatch()
+            await r.model.checkPatchStaleness(force: true)
+            let cap = t.requestedMaxBytes["/patch/5840/mac-repair.zip"]
+            let want = zipA.count + (1 << 20) + 1
+            check("model: staleness asks the transport for at most the stored size plus 1 MiB", cap == want, "cap \(String(describing: cap)) want \(want)")
+            let cur = await MainActor.run { r.model.patchStaleness }
+            check("model: unchanged zip under the cap is current", cur == .current, "\(String(describing: cur))")
+        } else { check("model: rig cap", false) }
+        // a server answering with a much bigger zip: changed, not an error, Play not blocked
+        let big = patchTestZip(dll: String(repeating: "D", count: 2 << 20), exe: "A-exe")
+        let t2 = FakeProbeTransport(routes: patchTestRoutes(zipA))
+        if let r = await MainActor.run(body: { rig(t2) }) {
+            await r.model.requestPatchOffer(); await r.model.confirmPatch()
+            t2.setRoutes(patchTestRoutes(big))
+            await r.model.checkPatchStaleness(force: true)
+            let h = await MainActor.run { (r.model.patchStaleness, r.model.patchCard.state) }
+            check("model: a zip far past the stored size reads as changed", h.0 == .hashChanged && h.1 == .changed(installedBuild: 5840, newBuild: nil), "\(h)")
+            await r.model.play()
+            let st = await MainActor.run { r.model.status }
+            check("model: Play is not blocked by an oversize staleness answer", st.text.hasPrefix("Launched Srv"), st.text)
+        } else { check("model: rig cap big", false) }
+        // Apply keeps its 50 MiB cap: a patch bigger than the staleness slack still applies
+        let t3 = FakeProbeTransport(routes: patchTestRoutes(big))
+        if let r = await MainActor.run(body: { rig(t3) }) {
+            await r.model.requestPatchOffer(); await r.model.confirmPatch()
+            let s = await MainActor.run { (r.model.patchError, r.model.selectedProfile?.clientBinding?.build) }
+            check("model: Apply still takes a patch bigger than the staleness slack", s.0 == nil && s.1 == 5840 && ClientMarker.read(r.bundle)?.build == 5840, "\(String(describing: s.0))")
+            check("model: Apply asked for the 50 MiB cap", t3.requestedMaxBytes["/patch/5840/mac-repair.zip"] == (50 << 20) + 1)
+        } else { check("model: rig cap apply", false) }
+    }
+
+    // #148: no invented file count when the stored record is missing
+    if let r = await MainActor.run(body: { rig(tA) }) {
+        await r.model.requestPatchOffer(); await r.model.confirmPatch()
+        let known = await MainActor.run { r.model.restoreFileCount }
+        check("model: restore count is the stored patch's file count", known == 2, "\(String(describing: known))")
+        let sha = await MainActor.run { r.model.selectedProfile?.clientBinding?.zipSHA256 ?? "x" }
+        try? FileManager.default.removeItem(at: r.dir.appendingPathComponent("clients/\(sha)"))
+        let unknown = await MainActor.run { r.model.restoreFileCount }
+        check("model: restore count is nil when the record is missing", unknown == nil, "\(String(describing: unknown))")
+    } else { check("model: rig restore count", false) }
+
+    // #146: a mid-swap fault injected through the model seam
+    if let r = await MainActor.run(body: { rig(tA) }) {
+        await MainActor.run { r.model.swapperHook = { $0.faultAfterRenames = 1 } }
+        await r.model.requestPatchOffer(); await r.model.confirmPatch()
+        let s = await MainActor.run { (r.model.patchError, r.model.selectedProfile?.clientBinding, r.model.isPatching) }
+        check("model: mid-swap fault sets an error and binds nothing", s.0 == .io && s.1 == nil && !s.2, "\(String(describing: s.0)) \(String(describing: s.1))")
+        check("model: mid-swap fault rolls the bundle back to stock", file(r.bundle, "MacOS/x") == Data("stock-exe".utf8) && file(r.bundle, "Resources/Data/Managed/core.dll") == Data("stock-dll".utf8) && ClientMarker.read(r.bundle) == nil)
+        check("model: mid-swap fault leaves no orphan variant and no leftovers", storeEmpty(r.dir)
+              && ((try? FileManager.default.contentsOfDirectory(atPath: r.bundle.root.appendingPathComponent("Contents").path)) ?? []).filter { $0.hasPrefix(".sparklab") }.isEmpty)
+    } else { check("model: rig fault", false) }
+
+    // #147: tooLarge and hash failures at offer time
+    do {
+        var corrupt = patchTestZip(dll: "A-dll", exe: "A-exe")
+        if let r = corrupt.range(of: Data("A-dll".utf8)) { corrupt.replaceSubrange(r, with: Data("X-dll".utf8)) }
+        for (name, z, text) in [("too large", Data(count: (50 << 20) + 1), "the file is too large"),
+                                ("bad checksum", corrupt, "the file failed verification")] {
+            if let r = await MainActor.run(body: { rig(FakeProbeTransport(routes: patchTestRoutes(z))) }) {
+                await r.model.requestPatchOffer()
+                let s = await MainActor.run { (r.model.pendingOffer, r.model.status, r.model.selectedProfile?.clientBinding) }
+                check("model: offer failure (\(name)) says why and stores nothing", s.0 == nil && s.2 == nil && storeEmpty(r.dir) && s.1.kind == .error && s.1.text.contains(text), s.1.text)
+            } else { check("model: rig offer \(name)", false) }
+        }
+    }
+
     // #149: a failed Apply does not leave an orphan variant
     if let r = await MainActor.run(body: { rig(tA, dropDLL: true) }) {
         await r.model.requestPatchOffer(); await r.model.confirmPatch()

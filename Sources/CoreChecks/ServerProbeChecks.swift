@@ -12,6 +12,7 @@ final class FakeProbeTransport: ProbeTransport, @unchecked Sendable {
     private var routes: [String: Route]
     private var tcpOpen: Bool
     private(set) var requested: [URL] = []
+    private(set) var requestedMaxBytes: [String: Int] = [:]
     private(set) var tcpCalls: [(host: String, port: Int)] = []
 
     func setRoutes(_ r: [String: Route]) { lock.withLock { routes = r } }
@@ -23,7 +24,7 @@ final class FakeProbeTransport: ProbeTransport, @unchecked Sendable {
     }
 
     func get(_ url: URL, timeout: TimeInterval, maxBytes: Int) async throws -> ProbeHTTPResponse {
-        let route = lock.withLock { () -> Route? in requested.append(url); return routes[url.path] }
+        let route = lock.withLock { () -> Route? in requested.append(url); requestedMaxBytes[url.path] = maxBytes; return routes[url.path] }
         switch route {
         case .reply(let status, let body, let finalURL, let ms)?:
             return ProbeHTTPResponse(statusCode: status, body: Data(body.utf8), finalURL: finalURL ?? url, elapsedMs: ms)

@@ -20,7 +20,9 @@ public struct PatchFetcher: Sendable {
         u.scheme?.lowercased() == "https" && u.host?.lowercased() == host && (u.port ?? 443) == (base.port ?? 443) && u.user == nil && u.password == nil
     }
 
-    public func offer(versionURL: String) async throws -> PatchOffer {
+    /// - maxZipBytes: a smaller cap than the default 50 MiB, for the staleness check (#145); a longer answer throws `.tooLarge`.
+    public func offer(versionURL: String, maxZipBytes: Int? = nil) async throws -> PatchOffer {
+        let cap = min(maxZipBytes ?? Self.maxZipBytes, Self.maxZipBytes)
         guard let base = ServerProbe.allowedBase(versionURL), base.scheme == "https", let host = base.host?.lowercased() else {
             throw PatchFetchError.insecureURL
         }
@@ -35,10 +37,10 @@ public struct PatchFetcher: Sendable {
         guard url.user == nil, url.password == nil else { throw PatchFetchError.insecureURL }
         guard url.host?.lowercased() == host, (url.port ?? 443) == (base.port ?? 443) else { throw PatchFetchError.hostMismatch }
         let z: ProbeHTTPResponse
-        do { z = try await transport.get(url, timeout: 30, maxBytes: Self.maxZipBytes + 1) } catch { throw PatchFetchError.network }
+        do { z = try await transport.get(url, timeout: 30, maxBytes: cap + 1) } catch { throw PatchFetchError.network }
         guard Self.sameOrigin(z.finalURL, base: base, host: host) else { throw PatchFetchError.hostMismatch }
         guard z.statusCode == 200 else { throw PatchFetchError.badStatus(z.statusCode) }
-        guard z.body.count <= Self.maxZipBytes else { throw PatchFetchError.tooLarge }
+        guard z.body.count <= cap else { throw PatchFetchError.tooLarge }
         do { return PatchOffer(build: build, sourceURL: url, patch: try ClientPatch.verify(zip: z.body)) }
         catch let e as PatchError { throw PatchFetchError.invalid(e) }
     }

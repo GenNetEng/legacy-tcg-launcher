@@ -63,6 +63,8 @@ func runDocsChecks() {
           guide.contains("server's own label") && guide.contains("SHA-256 identifies"))
     check("docs: guide names the residual window of a game starting mid-swap",
           guide.contains("starts while") && guide.contains("being swapped"))
+    check("docs: guide says Play stays blocked when the original files were not saved, and to reinstall the game",
+          guide.contains("Play stays blocked") && guide.contains("original files were not saved") && guide.contains("reinstall the game"))
 }
 
 /// MVP 0.9.0 installer plan item 4 (#150): docs lead with the package, say how to uninstall and where data lives,

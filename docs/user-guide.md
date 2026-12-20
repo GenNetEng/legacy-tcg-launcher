@@ -75,6 +75,7 @@ Some servers run a newer game client than the one you have installed, and the st
 - **Undo.** **Restore original** puts the files the launcher saved before patching back, byte for byte, and the server's profile stops using a patch. If the originals were not saved (the game was already patched when the launcher first saw it), reinstall the game to get stock files.
 - **Your data.** Decks and account data live outside the game and are shared by the patched and original game; nothing is copied or separated.
 - **The game must be closed** to apply or restore a patch.
+- **If the original files were not saved** (the game was already patched when the launcher first saw it), Play stays blocked for a profile that would need them and says so: reinstall the game to get the stock files back. The launcher does not launch with a client that does not match the profile.
 - **The build number is the server's own label.** The patch zip carries no build number, so the build the launcher shows is what the server's manifest says. Only the patch's SHA-256 identifies exactly which files you approved; if the hash changes, the card asks you to review again even when the build number does not.
 - **One gap remains.** The launcher checks that the game is closed before it swaps the files, and again before each file. If the game starts while the files are being swapped (a short window), the launcher cannot stop it. Do not open the game by hand while Apply, Restore or Play is working; if the game then misbehaves, quit it and press **Restore original**.
 

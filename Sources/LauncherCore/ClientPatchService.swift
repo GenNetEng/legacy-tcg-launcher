@@ -14,8 +14,8 @@ public struct ClientPatchService: Sendable {
     }
 
     /// No side effects: nothing is stored or bound.
-    public func offer(versionURL: String) async throws -> PatchOffer {
-        try await fetcher.offer(versionURL: versionURL)
+    public func offer(versionURL: String, maxZipBytes: Int? = nil) async throws -> PatchOffer {
+        try await fetcher.offer(versionURL: versionURL, maxZipBytes: maxZipBytes)
     }
 
     /// Saves the variant, binds it to the profile and returns the updated profile.
