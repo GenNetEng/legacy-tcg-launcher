@@ -106,3 +106,15 @@ public struct AvailableUpdate: Equatable, Sendable {
     public let version: String
     public let url: URL
 }
+
+extension UpdateResult {
+    /// Title and message of the alert after Check for Updates... (nil for nothing to say).
+    public var alertText: (title: String, message: String) {
+        switch self {
+        case .upToDate(let installed): ("You're up to date", "SparkLab v\(installed) is the newest release.")
+        case .available(let version, _): ("Version \(version) is available", "The banner at the top of the window has the link to the release page.")
+        case .skipped: ("Update check is off in development builds", "This build has no version number, so there is nothing to compare.")
+        case .failed(let why): ("Couldn't check for updates", why.message.prefix(1).uppercased() + why.message.dropFirst() + ".")
+        }
+    }
+}

@@ -25,16 +25,16 @@ func runAppInfoChecks() {
     check("appinfo: How It Works says nothing connects until Play", how.contains("Nothing connects until you press Play"))
 
     let links = HelpLinks.all
-    check("help links: four entries with unique non-empty titles",
-          links.count == 4 && Set(links.map(\.title)).count == 4 && links.allSatisfy { !$0.title.isEmpty })
+    check("help links: five entries with unique non-empty titles",
+          links.count == 5 && Set(links.map(\.title)).count == 5 && links.allSatisfy { !$0.title.isEmpty })
     let parsed = links.compactMap { URLComponents(string: $0.url) }
     check("help links: every URL is https on github.com under this repo, no query",
           parsed.count == links.count && parsed.allSatisfy {
               $0.scheme == "https" && $0.host == "github.com" && $0.path.hasPrefix("/GenNetEng/legacy-tcg-launcher")
-              && $0.query == nil && $0.user == nil && ($0.fragment == nil || $0.fragment == "disclaimer")
+              && $0.query == nil && $0.user == nil && ($0.fragment == nil || $0.fragment == "disclaimer" || $0.fragment == "updates")
           })
     check("help links: user guide, listing format, issues and disclaimer all present",
-          Set(links.map(\.id)) == ["userGuide", "listingFormat", "reportIssue", "disclaimer"])
+          Set(links.map(\.id)) == ["userGuide", "listingFormat", "reportIssue", "disclaimer", "updates"])
     check("help links: the listing format doc exists in the source tree", FileManager.default.fileExists(atPath: "docs/listing-format.md"))
 
     let script = (try? String(contentsOfFile: "build-app.sh", encoding: .utf8)) ?? ""

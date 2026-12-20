@@ -138,32 +138,16 @@ func runUpdateCheckerChecks() async {
 // MARK: item 5 settings
 
 func runUpdateSettingsChecks() throws {
+    // 0.8.0 has no update settings: no toggle, no stored dismissal. Leftover keys from an earlier build are ignored and dropped on the next write.
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("update-settings-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Data(#"{"checkForUpdates":false,"dismissedUpdateVersion":"0.8.0","bundlePath":"/tmp/Y.app","listingURLs":["https://dir.example/a.json"]}"#.utf8).write(to: dir.appendingPathComponent("settings.json"))
     let s = SettingsStore(directory: dir)
-    check("update settings: defaults on, no dismissal", s.checkForUpdates && s.dismissedUpdateVersion == nil)
-    check("update settings: toggle off persists", s.setCheckForUpdates(false) && !SettingsStore(directory: dir).checkForUpdates)
-    check("update settings: toggle on persists", s.setCheckForUpdates(true) && SettingsStore(directory: dir).checkForUpdates)
-    check("update settings: dismissal round trip", s.setDismissedUpdateVersion("0.8.0") && SettingsStore(directory: dir).dismissedUpdateVersion == "0.8.0")
-    check("update settings: dismissal cleared", s.setDismissedUpdateVersion(nil) && SettingsStore(directory: dir).dismissedUpdateVersion == nil)
-    check("update settings: non-version dismissal refused", !s.setDismissedUpdateVersion("<b>x</b>") && s.dismissedUpdateVersion == nil)
-    _ = s.addListingURL("https://dir.example/a.json")
-    _ = s.setCheckForUpdates(false)
-    try s.setBundleURL(URL(fileURLWithPath: "/tmp/X.app"))
-    check("update settings: existing keys untouched by new writes", s.listingURLs == ["https://dir.example/a.json"] && s.bundleURL.path == "/tmp/X.app" && !s.checkForUpdates)
+    check("update settings: leftover keys do not affect other settings", s.bundleURL.path == "/tmp/Y.app" && s.listingURLs == ["https://dir.example/a.json"])
     _ = s.addListingURL("https://dir.example/b.json")
-    check("update settings: listing writes keep the new keys", !s.checkForUpdates)
-
-    let bad = FileManager.default.temporaryDirectory.appendingPathComponent("update-bad-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: bad) }
-    try FileManager.default.createDirectory(at: bad, withIntermediateDirectories: true)
-    try Data("{broken".utf8).write(to: bad.appendingPathComponent("settings.json"))
-    let b = SettingsStore(directory: bad)
-    check("update settings: corrupt file keeps defaults", b.checkForUpdates && b.dismissedUpdateVersion == nil)
-    try Data(#"{"checkForUpdates":"yes","dismissedUpdateVersion":5,"bundlePath":"/tmp/Y.app"}"#.utf8).write(to: bad.appendingPathComponent("settings.json"))
-    check("update settings: wrong types cost only their key", b.checkForUpdates && b.dismissedUpdateVersion == nil && b.bundleURL.path == "/tmp/Y.app")
-    try Data(#"{"dismissedUpdateVersion":"not a version"}"#.utf8).write(to: bad.appendingPathComponent("settings.json"))
-    check("update settings: stored junk dismissal hidden", b.dismissedUpdateVersion == nil)
+    let raw = (try? String(contentsOf: dir.appendingPathComponent("settings.json"), encoding: .utf8)) ?? ""
+    check("update settings: leftover keys dropped on next write, others kept", !raw.contains("checkForUpdates") && !raw.contains("dismissedUpdateVersion") && s.listingURLs.count == 2)
 }
 
 func runAppVersionCurrentChecks() {
@@ -182,10 +166,10 @@ private struct UpdNoProber: ServerProbing { func probe(versionURL: String, hostn
 private final class UpdNoopOpener: AppOpening, @unchecked Sendable { func open(_ url: URL) throws {} }
 
 @MainActor private struct Snap {
-    let banner: String?, available: String?, manual: UpdateResult?, checking: Bool, enabled: Bool, blocker: PlayBlocker?
+    let banner: String?, available: String?, manual: UpdateResult?, checking: Bool, blocker: PlayBlocker?
     init(_ m: LauncherModel) {
         banner = m.bannerUpdate?.version; available = m.availableUpdate?.version; manual = m.manualUpdateResult
-        checking = m.isCheckingForUpdates; enabled = m.checkForUpdatesEnabled; blocker = m.playBlocker
+        checking = m.isCheckingForUpdates; blocker = m.playBlocker
     }
 }
 @MainActor private func snap(_ m: LauncherModel) -> Snap { Snap(m) }
@@ -208,25 +192,7 @@ func runUpdateModelChecks() async {
         check("model: no second auto check on re-activation", t.count == 1)
         check("model: auto check shows no alert", await snap(m).manual == nil)
     }
-    do { // toggle off
-        let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
-        let t = FakeUpdateTransport(newer)
-        let m = await makeModel(t, dir: dir)
-        await MainActor.run { _ = m.setCheckForUpdatesEnabled(false); m.load(); m.setActive(true) }
-        await m.waitForUpdateCheck()
-        let a = await snap(m)
-        check("model: toggle off -> no request at launch", t.count == 0 && a.banner == nil)
-        check("model: toggle reads back off", !a.enabled)
-        let m2 = await makeModel(t, dir: dir)
-        check("model: toggle off survives relaunch", await !snap(m2).enabled)
-        await m.checkForUpdates()
-        let b = await snap(m)
-        check("model: manual check still runs when toggle is off", t.count == 1 && b.banner == "0.8.0")
-        check("model: manual result is available", b.manual == .available(version: "0.8.0", url: newerURL))
-        await MainActor.run { m.clearManualUpdateResult() }
-        check("model: result cleared", await snap(m).manual == nil)
-    }
-    do { // dismissal
+    do { // manual check, Later is session only
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
         let t = FakeUpdateTransport(newer)
         let m = await makeModel(t, dir: dir)
@@ -234,28 +200,18 @@ func runUpdateModelChecks() async {
         await m.waitForUpdateCheck()
         await MainActor.run { m.dismissUpdate() }
         let a = await snap(m)
-        check("model: dismiss hides the banner but keeps the update known", a.banner == nil && a.available == "0.8.0")
-        t.set(.ok(status: 200, body: feed(rel("v0.7.5"))))
-        let mLow = await makeModel(t, installed: "0.7.1", dir: dir)
-        await MainActor.run { mLow.load(); mLow.setActive(true) }
-        await mLow.waitForUpdateCheck()
-        check("model: a lower release than the dismissed one stays hidden", await snap(mLow).banner == nil)
-        t.set(newer)
+        check("model: Later hides the banner but keeps the update known", a.banner == nil && a.available == "0.8.0")
         let m2 = await makeModel(t, dir: dir)
         await MainActor.run { m2.load(); m2.setActive(true) }
         await m2.waitForUpdateCheck()
-        check("model: dismissal survives relaunch for the same version", await snap(m2).banner == nil)
-        t.set(.ok(status: 200, body: feed(rel("v0.8.0"), rel("v0.9.0"))))
-        let m3 = await makeModel(t, dir: dir)
-        await MainActor.run { m3.load(); m3.setActive(true) }
-        await m3.waitForUpdateCheck()
-        check("model: newer version reappears after a dismissal", await snap(m3).banner == "0.9.0")
-        t.set(newer)
-        let m4 = await makeModel(t, dir: dir)
-        await MainActor.run { m4.load() }
-        await m4.checkForUpdates()
-        check("model: manual check brings a dismissed version back", await snap(m4).banner == "0.8.0")
-        check("model: manual check clears the stored dismissal", SettingsStore(directory: dir).dismissedUpdateVersion == nil)
+        check("model: Later does not survive a relaunch", await snap(m2).banner == "0.8.0")
+        check("model: nothing about Later is written to disk", !((try? String(contentsOf: dir.appendingPathComponent("settings.json"), encoding: .utf8)) ?? "").contains("ismiss"))
+        await m.checkForUpdates()
+        let b = await snap(m)
+        check("model: manual check brings a put-off banner back", b.banner == "0.8.0")
+        check("model: manual result is available", b.manual == .available(version: "0.8.0", url: newerURL))
+        await MainActor.run { m.clearManualUpdateResult() }
+        check("model: result cleared", await snap(m).manual == nil)
     }
     do { // failures
         let dir = tmp(); defer { try? FileManager.default.removeItem(at: dir) }
@@ -301,7 +257,7 @@ func runUpdateModelChecks() async {
         let withBanner = await snap(m)
         await MainActor.run { m.dismissUpdate() }
         let dismissed = await snap(m)
-        check("model: playBlocker identical before, with banner and dismissed",
+        check("model: playBlocker identical before, with banner and after Later",
               withBanner.banner == "0.8.0" && dismissed.banner == nil && before == withBanner.blocker && before == dismissed.blocker)
     }
     do { // in-flight guard
@@ -323,7 +279,26 @@ func runUpdateModelChecks() async {
     }
 }
 
+func runUpdateTextChecks() {
+    let u = URL(string: repoReleases + "/tag/v0.9.0")!
+    check("alert text: up to date names the installed version", UpdateResult.upToDate(installed: "0.8.0").alertText.message.contains("v0.8.0"))
+    check("alert text: available names the version", UpdateResult.available(version: "0.9.0", url: u).alertText.title == "Version 0.9.0 is available")
+    check("alert text: every failure gives a non-empty sentence ending in a period",
+          UpdateFailure.allCases.allSatisfy { let t = UpdateResult.failed($0).alertText; return t.title == "Couldn't check for updates" && t.message.hasSuffix(".") && t.message.first!.isUppercase })
+    check("alert text: dev build says why nothing was checked", !UpdateResult.skipped.alertText.message.isEmpty)
+    check("popover text: says what is sent and that nothing is installed",
+          UpdateInfo.whySent.contains("api.github.com") && UpdateInfo.whySent.contains("never downloads or installs") && UpdateInfo.whyReason.contains("good neighbor"))
+    let guide = (try? String(contentsOfFile: "docs/user-guide.md", encoding: .utf8)) ?? ""
+    let readme = (try? String(contentsOfFile: "README.md", encoding: .utf8)) ?? ""
+    check("docs: user guide has an Updates section (the popover link target)", guide.contains("\n## Updates\n"))
+    check("docs: Updates section says what is sent, that it always checks, and that Later is per session",
+          ["api.github.com", "every launch", "Later", "never downloads", "Check for Updates"].allSatisfy(guide.contains))
+    check("docs: README discloses the update check and links the guide section", readme.contains("api.github.com") && readme.contains("user-guide.md#updates"))
+    check("help link: updates points at the guide's Updates section", HelpLinks.url("updates")?.absoluteString == HelpLinks.repo + "/blob/main/docs/user-guide.md#updates")
+}
+
 func runUpdateCheckChecks() async {
+    runUpdateTextChecks()
     runSemVerChecks()
     runReleaseFeedChecks()
     await runUpdateCheckerChecks()

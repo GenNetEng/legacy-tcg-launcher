@@ -34,6 +34,7 @@ struct PTCGOLauncherApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About \(AppInfo.displayName)") { Self.showAbout() }
+                Button("Check for Updates…") { Task { await model.checkForUpdates() } }.disabled(model.isCheckingForUpdates)
             }
             CommandGroup(replacing: .help) {
                 Button(HelpLinks.all[0].title) { open("userGuide") }.keyboardShortcut("?", modifiers: .command)
