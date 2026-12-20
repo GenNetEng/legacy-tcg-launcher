@@ -1,36 +1,24 @@
 import Foundation
 
-/// One release read from the GitHub releases list.
+/// The newest release, as published in the repository's `latest.json`.
 public struct Release: Equatable, Sendable {
     public let version: SemVer
     public let url: URL
 }
 
-/// Parses the GitHub releases list as data. Only the tag and the release page link are used, and both are validated.
+/// Parses `latest.json` as data: `{"version": "0.8.0", "url": "<repo>/releases/tag/v0.8.0"}`. Only those two fields are used, and both are validated.
 public enum ReleaseFeed {
     /// A release page must live under this prefix (https, this repository) before it is ever opened.
     public static let releasesURLPrefix = HelpLinks.repo + "/releases/"
 
-    private struct Item: Decodable {
-        let tag_name: String
-        let html_url: String
-        let draft: Bool?
-    }
-
-    /// The newest non-draft release by version. Drafts, unparseable tags and links outside this repository are skipped.
-    public static func newest(from data: Data) -> Release? {
-        // Each element decodes on its own so one odd entry never hides the rest.
-        guard let array = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return nil }
-        var best: Release?
-        for element in array {
-            guard let raw = try? JSONSerialization.data(withJSONObject: element),
-                  let item = try? JSONDecoder().decode(Item.self, from: raw),
-                  item.draft != true,
-                  let version = SemVer.parse(item.tag_name),
-                  let url = allowedURL(item.html_url, tag: item.tag_name) else { continue }
-            if best == nil || version > best!.version { best = Release(version: version, url: url) }
-        }
-        return best
+    /// The release named by the file, or nil for anything else: not an object, no or unparseable version (a leading v is refused),
+    /// or a link that is not exactly this repository's page for tag `v<version>`.
+    public static func latest(from data: Data) -> Release? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let text = object["version"] as? String, let version = SemVer.parse(text), text == version.description,
+              let link = object["url"] as? String,
+              let url = allowedURL(link, tag: "v" + version.description) else { return nil }
+        return Release(version: version, url: url)
     }
 
     /// Only `<repo>/releases/tag/<tag>` for the release's own tag: no dot segments, escapes, backslashes, userinfo, port, query or fragment.
@@ -70,13 +58,13 @@ public enum UpdateResult: Equatable, Sendable {
     case failed(UpdateFailure)
 }
 
-/// Asks GitHub for the release list once and compares the newest release with the installed version. Never throws.
+/// Fetches `latest.json` once and compares it with the installed version. Never throws.
 public struct UpdateChecker: Sendable {
-    /// `https://api.github.com/repos/<owner>/<repo>/releases`, derived from the repository link the Help menu uses.
-    public static let feedURL = URL(string: HelpLinks.repo.replacingOccurrences(of: "https://github.com/", with: "https://api.github.com/repos/") + "/releases")!
+    /// `latest.json` on the repository's main branch. It is updated when a release is published (see docs/releasing.md).
+    public static let feedURL = URL(string: HelpLinks.repo.replacingOccurrences(of: "https://github.com/", with: "https://raw.githubusercontent.com/") + "/main/latest.json")!
     public static let timeout: TimeInterval = 5
     public static let maxBytes = 256 * 1024
-    static let headers = ["Accept": "application/vnd.github+json", "User-Agent": "SparkLabLauncher"]
+    static let headers = ["User-Agent": "SparkLabLauncher"]
 
     private let transport: UpdateTransport
     public init(transport: UpdateTransport) { self.transport = transport }
@@ -94,7 +82,7 @@ public struct UpdateChecker: Sendable {
         default: return .failed(.unavailable)
         }
         guard response.finalURL == Self.feedURL, response.body.count <= Self.maxBytes,
-              let latest = ReleaseFeed.newest(from: response.body) else { return .failed(.unexpectedReply) }
+              let latest = ReleaseFeed.latest(from: response.body) else { return .failed(.unexpectedReply) }
         return latest.version > current
             ? .available(version: latest.version.description, url: latest.url)
             : .upToDate(installed: current.description)

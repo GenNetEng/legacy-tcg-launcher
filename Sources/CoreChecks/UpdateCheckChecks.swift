@@ -38,10 +38,10 @@ final class FakeUpdateTransport: UpdateTransport, @unchecked Sendable {
 
 private let repoReleases = "https://github.com/GenNetEng/legacy-tcg-launcher/releases"
 
-private func rel(_ tag: String, draft: Bool = false, pre: Bool = true, url: String? = nil) -> String {
-    #"{"tag_name":"\#(tag)","draft":\#(draft),"prerelease":\#(pre),"html_url":"\#(url ?? repoReleases + "/tag/" + tag)"}"#
+/// A latest.json body.
+private func latest(_ version: String, url: String? = nil) -> Data {
+    Data(#"{"version":"\#(version)","url":"\#(url ?? repoReleases + "/tag/v" + version)"}"#.utf8)
 }
-private func feed(_ items: String...) -> Data { Data(("[" + items.joined(separator: ",") + "]").utf8) }
 
 private func v(_ s: String) -> SemVer? { SemVer.parse(s) }
 
@@ -64,46 +64,55 @@ func runSemVerChecks() {
 }
 
 func runReleaseFeedChecks() {
-    func newest(_ d: Data) -> String? { ReleaseFeed.newest(from: d).map { $0.version.description } }
-    check("feed: picks newest across pre-release and stable", newest(feed(rel("v0.7.1"), rel("v0.8.0", pre: false), rel("v0.8.0-rc.1"))) == "0.8.0")
-    check("feed: order in the list does not matter", newest(feed(rel("v0.6.0"), rel("v0.7.1"), rel("v0.7.0"))) == "0.7.1")
-    check("feed: drafts skipped", newest(feed(rel("v0.7.1"), rel("v0.9.0", draft: true))) == "0.7.1")
-    check("feed: unparseable tags skipped", newest(feed(rel("nightly"), rel("v0.7.1"), rel("latest"))) == "0.7.1")
-    check("feed: url kept", ReleaseFeed.newest(from: feed(rel("v0.7.1")))?.url.absoluteString == repoReleases + "/tag/v0.7.1")
-    check("feed: url outside this repo rejected", newest(feed(rel("v9.0.0", url: "https://evil.example/releases/tag/v9.0.0"), rel("v0.7.1"))) == "0.7.1")
-    check("feed: other github repo rejected", newest(feed(rel("v9.0.0", url: "https://github.com/someone/else/releases/tag/v9.0.0"))) == nil)
-    check("feed: http url rejected", newest(feed(rel("v9.0.0", url: "http://github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v9.0.0"))) == nil)
-    check("feed: lookalike prefix rejected", newest(feed(rel("v9.0.0", url: "https://github.com/GenNetEng/legacy-tcg-launcher-evil/releases/tag/v9.0.0"))) == nil)
-    check("feed: url with userinfo rejected", newest(feed(rel("v9.0.0", url: "https://x@github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v9.0.0"))) == nil)
-    check("feed: empty array -> none", newest(Data("[]".utf8)) == nil)
-    check("feed: object instead of array -> none", newest(Data(#"{"message":"rate limit"}"#.utf8)) == nil)
-    check("feed: garbage -> none", newest(Data("not json".utf8)) == nil)
-    check("feed: missing fields -> skipped", newest(Data(#"[{"tag_name":"v1.0.0"},{"html_url":"x"}]"#.utf8)) == nil)
-    check("feed: wrong types -> skipped", newest(Data(#"[{"tag_name":5,"draft":"no","html_url":null}]"#.utf8)) == nil)
-    check("feed: release prefix and feed URL derive from the Help links repo",
+    func ver(_ d: Data) -> String? { ReleaseFeed.latest(from: d).map { $0.version.description } }
+    check("latest.json: version and url read", ver(latest("0.8.0")) == "0.8.0"
+          && ReleaseFeed.latest(from: latest("0.8.0"))?.url.absoluteString == repoReleases + "/tag/v0.8.0")
+    check("latest.json: pre-release version accepted", ver(latest("0.8.0-rc.1")) == "0.8.0-rc.1")
+    check("latest.json: extra fields ignored", ver(Data(#"{"version":"0.8.0","url":"\#(repoReleases)/tag/v0.8.0","notes":"x","min":"0.1.0"}"#.utf8)) == "0.8.0")
+    check("latest.json: url outside this repo rejected", ver(latest("9.0.0", url: "https://evil.example/releases/tag/v9.0.0")) == nil)
+    check("latest.json: other github repo rejected", ver(latest("9.0.0", url: "https://github.com/someone/else/releases/tag/v9.0.0")) == nil)
+    check("latest.json: http url rejected", ver(latest("9.0.0", url: "http://github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v9.0.0")) == nil)
+    check("latest.json: lookalike prefix rejected", ver(latest("9.0.0", url: "https://github.com/GenNetEng/legacy-tcg-launcher-evil/releases/tag/v9.0.0")) == nil)
+    check("latest.json: url with userinfo rejected", ver(latest("9.0.0", url: "https://x@github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v9.0.0")) == nil)
+    check("latest.json: url for another tag rejected", ver(latest("9.0.0", url: repoReleases + "/tag/v0.1.0")) == nil)
+    check("latest.json: url without a tag rejected", ver(latest("9.0.0", url: repoReleases)) == nil)
+    check("latest.json: leading v in version refused", ver(Data(#"{"version":"v0.8.0","url":"\#(repoReleases)/tag/v0.8.0"}"#.utf8)) == nil)
+    check("latest.json: unparseable version refused", ver(latest("banana", url: repoReleases + "/tag/vbanana")) == nil)
+    check("latest.json: array instead of object -> none", ver(Data(#"[{"version":"0.8.0"}]"#.utf8)) == nil)
+    check("latest.json: error body -> none", ver(Data(#"{"message":"Not Found"}"#.utf8)) == nil)
+    check("latest.json: garbage / empty -> none", ver(Data("not json".utf8)) == nil && ver(Data()) == nil)
+    check("latest.json: missing fields -> none", ver(Data(#"{"version":"0.8.0"}"#.utf8)) == nil && ver(Data(#"{"url":"x"}"#.utf8)) == nil)
+    check("latest.json: wrong types -> none", ver(Data(#"{"version":8,"url":null}"#.utf8)) == nil)
+    check("latest.json: release prefix and feed URL derive from the Help links repo",
           ReleaseFeed.releasesURLPrefix == HelpLinks.repo + "/releases/"
-          && UpdateChecker.feedURL.absoluteString == HelpLinks.repo.replacingOccurrences(of: "https://github.com/", with: "https://api.github.com/repos/") + "/releases"
+          && UpdateChecker.feedURL.absoluteString == "https://raw.githubusercontent.com/GenNetEng/legacy-tcg-launcher/main/latest.json"
           && HelpLinks.repo.hasPrefix("https://github.com/GenNetEng/"))
     for (name, u) in [("dot segments", "/../../../attacker/repo/releases"), ("percent-encoded dots", "/%2e%2e/%2e%2e/x"), ("backslash", "\\..\\x"),
-                      ("other tag", "tag/v0.1.0"), ("trailing path", "tag/v9.0.0/../../../x"), ("query", "tag/v9.0.0?next=evil"), ("fragment", "tag/v9.0.0#x")] {
-        check("feed: rejects url with \(name)", newest(feed(rel("v9.0.0", url: repoReleases + (u.hasPrefix("tag") ? "/" + u : u)))) == nil)
+                      ("trailing path", "/tag/v9.0.0/../../../x"), ("query", "/tag/v9.0.0?next=evil"), ("fragment", "/tag/v9.0.0#x")] {
+        check("latest.json: rejects url with \(name)", ver(latest("9.0.0", url: repoReleases + u)) == nil)
     }
-    check("feed: url must be tag url for its own tag", newest(feed(rel("v9.0.0", url: repoReleases))) == nil)
+    // The file shipped in the repo must itself be valid and never ahead of the app's own version.
+    let shipped = (try? Data(contentsOf: URL(fileURLWithPath: "latest.json"))) ?? Data()
+    let script = (try? String(contentsOfFile: "build-app.sh", encoding: .utf8)) ?? ""
+    let appVersion = script.split(separator: "\n").first { $0.hasPrefix("VERSION=\"") }.flatMap { SemVer.parse(String($0.dropFirst(9).dropLast())) }
+    check("latest.json in the repo parses", ReleaseFeed.latest(from: shipped) != nil)
+    check("latest.json in the repo is not ahead of build-app.sh VERSION",
+          ReleaseFeed.latest(from: shipped).map { l in appVersion.map { l.version <= $0 } ?? false } ?? false)
 }
 
 // MARK: item 3 checker
 
 func runUpdateCheckerChecks() async {
-    let ok = FakeUpdateTransport(.ok(status: 200, body: feed(rel("v0.7.1"), rel("v0.8.0"))))
+    let ok = FakeUpdateTransport(.ok(status: 200, body: latest("0.8.0")))
     let c = UpdateChecker(transport: ok)
     if case .available(let ver, let url) = await c.check(installed: "0.7.1") {
         check("checker: newer release -> available", ver == "0.8.0" && url.absoluteString == repoReleases + "/tag/v0.8.0")
     } else { check("checker: newer release -> available", false) }
     let r = ok.requests[0]
-    check("checker: request is the releases list, https, GitHub host",
-          r.url.absoluteString == "https://api.github.com/repos/GenNetEng/legacy-tcg-launcher/releases" && r.url.scheme == "https")
+    check("checker: request is latest.json on main, https, raw GitHub host",
+          r.url.absoluteString == "https://raw.githubusercontent.com/GenNetEng/legacy-tcg-launcher/main/latest.json" && r.url.scheme == "https")
     check("checker: 5 s timeout, 256 KB cap", r.timeout == 5 && r.maxBytes == 256 * 1024)
-    check("checker: Accept and User-Agent only", r.headers == ["Accept": "application/vnd.github+json", "User-Agent": "SparkLabLauncher"], "\(r.headers)")
+    check("checker: User-Agent only", r.headers == ["User-Agent": "SparkLabLauncher"], "\(r.headers)")
     check("checker: exactly one request", ok.count == 1)
 
     check("checker: same version -> up to date", await c.check(installed: "0.8.0") == .upToDate(installed: "0.8.0"))
@@ -128,10 +137,10 @@ func runUpdateCheckerChecks() async {
     await fail("checker: 404 -> unavailable", .ok(status: 404, body: Data()), .unavailable)
     await fail("checker: 302 -> unavailable", .ok(status: 302, body: Data()), .unavailable)
     await fail("checker: garbage body -> unexpected", .ok(status: 200, body: Data("<html>".utf8)), .unexpectedReply)
-    await fail("checker: empty list -> unexpected", .ok(status: 200, body: Data("[]".utf8)), .unexpectedReply)
+    await fail("checker: empty object -> unexpected", .ok(status: 200, body: Data("{}".utf8)), .unexpectedReply)
     await fail("checker: oversize body -> unexpected", .ok(status: 200, body: Data(repeating: 0x20, count: 256 * 1024 + 1)), .unexpectedReply)
     await fail("checker: redirected final URL -> unexpected",
-               .ok(status: 200, body: feed(rel("v9.0.0")), finalURL: URL(string: "https://evil.example/releases")!), .unexpectedReply)
+               .ok(status: 200, body: latest("9.0.0"), finalURL: URL(string: "https://evil.example/latest.json")!), .unexpectedReply)
     check("checker: failure text never empty", UpdateFailure.allCases.allSatisfy { !$0.message.isEmpty })
 }
 
@@ -176,7 +185,7 @@ private final class UpdNoopOpener: AppOpening, @unchecked Sendable { func open(_
 
 func runUpdateModelChecks() async {
     func tmp() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("update-model-\(UUID().uuidString)") }
-    let newer = FakeUpdateTransport.Reply.ok(status: 200, body: feed(rel("v0.8.0")))
+    let newer = FakeUpdateTransport.Reply.ok(status: 200, body: latest("0.8.0"))
     let newerURL = URL(string: repoReleases + "/tag/v0.8.0")!
 
     do { // auto check on first activity, once
@@ -287,13 +296,13 @@ func runUpdateTextChecks() {
           UpdateFailure.allCases.allSatisfy { let t = UpdateResult.failed($0).alertText; return t.title == "Couldn't check for updates" && t.message.hasSuffix(".") && t.message.first!.isUppercase })
     check("alert text: dev build says why nothing was checked", !UpdateResult.skipped.alertText.message.isEmpty)
     check("popover text: says what is sent and that nothing is installed",
-          UpdateInfo.whySent.contains("api.github.com") && UpdateInfo.whySent.contains("never downloads or installs") && UpdateInfo.whyReason.contains("good neighbor"))
+          UpdateInfo.whySent.contains("raw.githubusercontent.com") && UpdateInfo.whySent.contains("never downloads or installs") && UpdateInfo.whyReason.contains("good neighbor"))
     let guide = (try? String(contentsOfFile: "docs/user-guide.md", encoding: .utf8)) ?? ""
     let readme = (try? String(contentsOfFile: "README.md", encoding: .utf8)) ?? ""
     check("docs: user guide has an Updates section (the popover link target)", guide.contains("\n## Updates\n"))
     check("docs: Updates section says what is sent, that it always checks, and that Later is per session",
-          ["api.github.com", "every launch", "Later", "never downloads", "Check for Updates"].allSatisfy(guide.contains))
-    check("docs: README discloses the update check and links the guide section", readme.contains("api.github.com") && readme.contains("user-guide.md#updates"))
+          ["raw.githubusercontent.com", "every launch", "Later", "never downloads", "Check for Updates"].allSatisfy(guide.contains))
+    check("docs: README discloses the update check and links the guide section", readme.contains("raw.githubusercontent.com") && readme.contains("user-guide.md#updates"))
     check("help link: updates points at the guide's Updates section", HelpLinks.url("updates")?.absoluteString == HelpLinks.repo + "/blob/main/docs/user-guide.md#updates")
 }
 

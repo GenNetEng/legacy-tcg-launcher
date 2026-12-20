@@ -59,7 +59,7 @@ public struct WatermarkLayout: Equatable, Sendable {
 public enum UpdateInfo {
     public static let whyTitle = "Why am I seeing this?"
     public static let whyReason = "A newer SparkLab release exists. Updates keep you secure and keep SparkLab a good neighbor to the servers you connect to."
-    public static let whySent = "SparkLab checks at launch, and when you choose Check for Updates…, with one request to api.github.com. Nothing about you, your servers or your profiles is sent. "
+    public static let whySent = "SparkLab checks at launch, and when you choose Check for Updates…, with one request to raw.githubusercontent.com. Nothing about you, your servers or your profiles is sent. "
         + "It never downloads or installs anything: View release opens the page in your browser."
     public static let fullExplanation = "Read the full explanation"
 }

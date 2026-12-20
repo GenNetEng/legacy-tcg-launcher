@@ -34,7 +34,7 @@ On first Play macOS may ask for System Settings > Privacy & Security > App Manag
 
 Check the download against the `.sha256` file on the release page: `shasum -a 256 PTCGOLauncher-<version>-macos-arm64.zip`.
 
-**Update check.** At every launch the app makes one read-only request to `api.github.com` for this repository's release list and shows a banner if a newer release exists. Nothing about you or your servers is sent, and it never downloads or installs anything: **View release** opens the release page in your browser. Details: [user guide, Updates](docs/user-guide.md#updates).
+**Update check.** At every launch the app makes one read-only request to `raw.githubusercontent.com` for this repository's `latest.json` (the newest published version) and shows a banner if a newer release exists. Nothing about you or your servers is sent, and it never downloads or installs anything: **View release** opens the release page in your browser. Details: [user guide, Updates](docs/user-guide.md#updates).
 
 ## Build the app
 
