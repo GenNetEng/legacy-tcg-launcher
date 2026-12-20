@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>0.8.0 update check mockup</title>
+<style>
+:root{--bg:#0a0e0c;--surface:#131a16;--raised:#1a231e;--border:#1c2621;--bs:#2a3730;--text:#c4d1cc;--ts:#e4ede8;--tm:rgba(196,209,204,.65);--primary:#5a9e8a;--onp:#0a0e0c;--warn:#ffd700;--off:#e8604c}
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:#050706;color:var(--text);font:13px -apple-system,"SF Pro Text",system-ui,sans-serif}
+h1{font:600 15px system-ui;color:var(--ts);margin:0 0 4px}
+.sub{color:var(--tm);margin:0 0 20px}
+.grid{display:grid;grid-template-columns:repeat(2,640px);gap:28px}
+.lbl{font:600 11px ui-monospace,Menlo,monospace;color:var(--primary);margin:0 0 8px;letter-spacing:.04em}
+.win{height:400px;background:var(--bg);border:1px solid var(--bs);border-radius:10px;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.grid-bg{background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:28px 28px}
+.banner{display:flex;align-items:center;gap:10px;height:36px;padding:0 16px;background:rgba(90,158,138,.14);border-bottom:1px solid rgba(90,158,138,.5);color:var(--ts);position:relative}
+.banner .ic{width:16px;height:16px;flex:none;clip-path:polygon(50% 4%,98% 92%,2% 92%);background:var(--primary);color:var(--onp);display:inline-flex;align-items:flex-end;justify-content:center;font:800 10px/1 system-ui;padding-bottom:2px}
+.banner .msg{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.banner .msg b{font-weight:600}
+.banner a{color:var(--primary);text-decoration:underline;margin-left:10px;font-size:12px}
+.banner .btn{height:24px;padding:0 10px;font-size:12px}
+.pop{position:absolute;right:16px;top:42px;width:340px;background:var(--surface);border:1px solid var(--bs);border-radius:8px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.6);line-height:1.45;z-index:5}
+.pop b{color:var(--ts);display:block;margin-bottom:4px}.pop p{margin:0 0 6px}
+.btn{height:28px;padding:0 12px;border-radius:6px;font:600 13px system-ui;display:inline-flex;align-items:center;border:1px solid var(--bs);background:var(--raised);color:var(--ts)}
+.btn.p{background:var(--primary);border-color:var(--primary);color:var(--onp)}
+.banner .btn{height:24px;padding:0 10px;font-size:12px}
+.body{flex:1;display:flex;min-height:0}
+.side{width:150px;background:var(--surface);border-right:1px solid var(--border);padding:12px;color:var(--ts);font-weight:600}
+.side i{display:block;margin-top:14px;font:normal 11px system-ui;color:var(--tm);letter-spacing:.08em}
+.side div{margin-top:8px;background:var(--raised);border-radius:6px;padding:6px 8px;font-weight:500}
+.main{flex:1;display:flex;flex-direction:column}
+.tabs{height:40px;border-bottom:1px solid var(--border);display:flex;gap:20px;align-items:center;padding:0 20px;color:var(--tm)}
+.tabs b{color:var(--ts);border-bottom:2px solid var(--primary);padding:11px 0 9px;font-weight:500}
+.hero{flex:1;padding:20px}
+.title{font:600 28px ui-rounded,system-ui;color:var(--ts);margin:0 0 10px}
+.pill{display:inline-flex;gap:8px;align-items:center;height:24px;padding:0 12px;border-radius:12px;background:rgba(10,14,12,.7);border:1px solid var(--bs);color:var(--ts);font-weight:600}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--primary)}
+.bottom{height:62px;border-top:1px solid var(--border);background:var(--surface);display:flex;align-items:center;justify-content:flex-end;padding:0 20px}
+.play{width:200px;height:40px;border-radius:8px;background:var(--primary);color:var(--onp);display:flex;align-items:center;justify-content:center;font:700 14px system-ui;letter-spacing:.12em}
+.status{height:24px;border-top:1px solid var(--border);background:var(--surface);color:var(--tm);padding:4px 16px;font-size:12px}
+/* menu */
+.menubar{height:26px;background:#1d1f1e;display:flex;gap:18px;align-items:center;padding:0 14px;color:#ddd;font-size:13px}
+.menubar b{font-weight:700}.menubar .on{background:#3b6fd4;color:#fff;padding:2px 8px;border-radius:4px;margin-left:-8px}
+.menu{position:absolute;left:12px;top:30px;width:250px;background:#2a2c2b;border:1px solid #444;border-radius:8px;padding:5px 0;color:#eee;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.menu div{padding:3px 14px;display:flex;justify-content:space-between}
+.menu .hl{background:#3b6fd4;margin:0 5px;padding:3px 9px;border-radius:4px}
+.menu hr{border:0;border-top:1px solid #444;margin:5px 0}
+.menu span{color:#999}.menu .hl span{color:#cde}
+.dim{opacity:.35;padding:50px 30px}
+/* settings + alerts */
+.set{width:420px;margin:60px auto 0;background:#262826;border:1px solid #3a3d3b;border-radius:10px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.5);color:#eee}
+.set .tb{height:30px;background:#323432;text-align:center;line-height:30px;font-weight:600;font-size:13px}
+.set .c{padding:20px 24px}
+.chk{display:flex;gap:10px;align-items:flex-start}
+.box{width:16px;height:16px;border-radius:4px;background:#3b6fd4;color:#fff;font:700 11px/16px system-ui;text-align:center;flex:none;margin-top:1px}
+.cap{color:#a9aeab;font-size:11px;margin:6px 0 0 26px;line-height:1.45}
+.alerts{display:flex;gap:16px;padding:22px 16px;justify-content:center;flex-wrap:wrap;align-items:flex-start}
+.al{width:280px;background:#262826;border:1px solid #3a3d3b;border-radius:12px;padding:18px 18px 14px;text-align:center;color:#eee;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.al b{display:block;font-size:13px;margin-bottom:4px}.al p{margin:0 0 14px;font-size:11.5px;color:#c8ccc9;line-height:1.4}
+.al .b2{display:flex;gap:8px;justify-content:center}
+.al .mb{height:24px;padding:0 12px;border-radius:6px;background:#4a4d4b;display:inline-flex;align-items:center;font-size:12px}
+.al .mb.d{background:#3b6fd4}
+.al .ico{width:36px;height:36px;margin:0 auto 8px;border-radius:9px;background:var(--surface);border:1px solid var(--bs)}
+.notes{max-width:1308px;margin-top:28px;line-height:1.5}.notes li{margin-bottom:4px}.notes h2{font:600 13px system-ui;color:var(--ts);margin:16px 0 6px}
+</style></head><body>
+<h1>0.8.0 update check: mockup for approval (#109, PR B)</h1>
+<p class="sub">Static mockup, fake data, DESIGN.md tokens. Menus, Settings window and alerts use native macOS chrome (shown approximately). Discarded after approval.</p>
+<div class="grid">
+
+<div><p class="lbl">A · BANNER (update available, Play untouched)</p>
+<div class="win">
+ <div class="banner"><span class="ic">!</span><span class="msg"><b>Update available: SparkLab v0.9.0</b> (you have v0.8.0)<a>Why am I seeing this?</a></span><span class="btn p">View release ↗</span><span class="btn">Later</span></div>
+ <div class="body"><div class="side">SparkLab<i>SERVERS</i><div>GLC PTCGO</div></div>
+ <div class="main grid-bg"><div class="tabs"><b>Play</b><span>Edit</span></div>
+  <div class="hero"><p class="title">GLC PTCGO</p><span class="pill"><span class="dot"></span>Online</span></div>
+  <div class="bottom"><div class="play">PLAY</div></div></div></div>
+ <div class="status">Ready.</div>
+</div></div>
+
+<div><p class="lbl">B · APP MENU (new item under About; no Settings window)</p>
+<div class="win" style="background:#111">
+ <div class="menubar"><b></b><b class="on">SparkLab</b><span>File</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span></div>
+ <div class="menu">
+  <div>About SparkLab</div>
+  <div class="hl">Check for Updates…<span></span></div>
+  <hr>
+  <div>Hide SparkLab<span>⌘H</span></div>
+  <div>Quit SparkLab<span>⌘Q</span></div>
+ </div>
+</div></div>
+
+<div><p class="lbl">C · "WHY AM I SEEING THIS?" (popover, opens on click, closes on click away or Esc)</p>
+<div class="win" style="background:#111"><div class="banner"><span class="ic">!</span><span class="msg"><b>Update available: SparkLab v0.9.0</b> (you have v0.8.0)<a>Why am I seeing this?</a></span><span class="btn p">View release ↗</span><span class="btn">Later</span></div>
+<div class="pop"><b>Why am I seeing this?</b><p>A newer SparkLab release exists. Updates keep you secure and keep SparkLab a good neighbor to the servers you connect to.</p><p style="color:var(--tm);font-size:12px">SparkLab checks once at launch with one request to api.github.com. Nothing about you or your servers is sent. It never downloads or installs anything; View release opens the page in your browser.</p></div></div></div>
+
+<div><p class="lbl">D · RESULT ALERTS (manual check only; auto check is silent)</p>
+<div class="win" style="background:#111"><div class="alerts">
+ <div class="al"><div class="ico"></div><b>You’re up to date</b><p>SparkLab v0.8.0 is the newest release.</p><div class="b2"><span class="mb d">OK</span></div></div>
+ <div class="al"><div class="ico"></div><b>Version 0.9.0 is available</b><p>The banner at the top of the window has the link to the release page.</p><div class="b2"><span class="mb d">OK</span></div></div>
+ <div class="al"><div class="ico"></div><b>Couldn’t check for updates</b><p>GitHub is unavailable or rate limited. Try again later.</p><div class="b2"><span class="mb d">OK</span></div></div>
+</div></div></div>
+
+</div>
+<div class="notes">
+<h2>Decisions to approve (revision 3)</h2>
+<ul>
+<li><b>Banner</b>: one line, 36 pt (one text line; content below shifts down 36 pt). Warn tint, 1 pt warn border, triangle "!" plus text. "Update available" (not "required": Later is always one click). Text truncates before buttons are pushed off at 760 pt. <b>View release</b> primary, <b>Later</b> secondary (this session only, returns every launch). Play unchanged.</li>
+<li><b>Why am I seeing this?</b> small link in the banner, opens a popover (C) with the reason and what is sent. Text lives in one place and the user guide "Updates" section says the same. Alternative: link opens the user guide page instead.</li>
+<li><b>No toggle, no Settings window.</b> Check runs at every launch. <b>Menu</b>: Check for Updates… under About. <b>Alerts</b> unchanged (D).</li>
+<li><b>Accessibility</b>: banner is one element with the link and two buttons reachable by keyboard; popover announced; Esc closes it.</li>
+<li><b>Plan deviation</b>: remove the toggle and stored-dismissal settings from #111 core; Later is session state.</li>
+</ul></div></body></html>

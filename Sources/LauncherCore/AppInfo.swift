@@ -34,6 +34,8 @@ public enum HelpLinks {
         Entry(id: "listingFormat", title: "Server Listing Format", url: repo + "/blob/main/docs/listing-format.md"),
         Entry(id: "reportIssue", title: "Report an Issue…", url: repo + "/issues/new"),
         Entry(id: "disclaimer", title: "Disclaimer", url: repo + "#disclaimer"),
+        // Not a Help menu item: the update banner's "Why am I seeing this?" popover links here.
+        Entry(id: "updates", title: "About update checks", url: repo + "/blob/main/docs/user-guide.md#updates"),
     ]
 
     public static func url(_ id: String) -> URL? { all.first { $0.id == id }.flatMap { URL(string: $0.url) } }
@@ -51,4 +53,13 @@ public struct WatermarkLayout: Equatable, Sendable {
         dx = size * 0.2
         dy = size * 0.12
     }
+}
+
+/// Text of the update banner's "Why am I seeing this?" popover. The user guide's Updates section says the same.
+public enum UpdateInfo {
+    public static let whyTitle = "Why am I seeing this?"
+    public static let whyReason = "A newer SparkLab release exists. Updates keep you secure and keep SparkLab a good neighbor to the servers you connect to."
+    public static let whySent = "SparkLab checks at launch, and when you choose Check for Updates…, with one request to raw.githubusercontent.com. Nothing about you, your servers or your profiles is sent. "
+        + "It never downloads or installs anything: View release opens the page in your browser."
+    public static let fullExplanation = "Read the full explanation"
 }

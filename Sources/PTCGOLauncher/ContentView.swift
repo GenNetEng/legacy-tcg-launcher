@@ -17,6 +17,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let update = model.bannerUpdate { UpdateBanner(update: update, later: { model.dismissUpdate() }) }
             if mode == .directory {
                 DirectoryView(model: model, mode: mode, switchMode: switchMode, onAdded: { mode = .servers; model.listings.select(nil); tab = .play })
             } else {
@@ -56,6 +57,12 @@ struct ContentView: View {
         .sheet(isPresented: $showImport) { ImportSheet(model: model, onImported: { tab = .play }) }
         .sheet(isPresented: $showHowItWorks) { HowItWorksSheet() }
         .onChange(of: showHowItWorks) { _, show in if show && showImport { showHowItWorks = false } } // cannot stack on the import sheet
+        .alert(model.manualUpdateResult?.alertText.title ?? "", isPresented: Binding(
+            get: { model.manualUpdateResult != nil }, set: { if !$0 { model.clearManualUpdateResult() } })) {
+            Button("OK") { model.clearManualUpdateResult() }
+        } message: {
+            Text(model.manualUpdateResult?.alertText.message ?? "")
+        }
         .confirmationDialog("Delete “\(model.selectedProfile?.name ?? "")”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { model.deleteSelected() }
             Button("Cancel", role: .cancel) {}

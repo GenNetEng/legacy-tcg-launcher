@@ -34,11 +34,10 @@ public final class LauncherModel {
     /// Result of the last manual check, for the alert. Automatic checks never set it.
     public private(set) var manualUpdateResult: UpdateResult?
     public var isCheckingForUpdates: Bool { inFlightUpdate != nil }
-    public private(set) var checkForUpdatesEnabled = true
-    /// The update to show in the banner: a known newer release the user has not dismissed.
+    /// The update to show in the banner: a known newer release the user has not put off with Later this session.
     public var bannerUpdate: AvailableUpdate? {
         guard let u = availableUpdate else { return nil }
-        // Hidden when this release (or a newer one) was dismissed.
+        // Hidden when this release was put off with Later (this session only).
         if let d = dismissedUpdate.flatMap(SemVer.parse), let v = SemVer.parse(u.version), v <= d { return nil }
         return u
     }
@@ -96,8 +95,6 @@ public final class LauncherModel {
         self.sleep = sleep
         updateChecker = UpdateChecker(transport: updateTransport)
         self.installedVersion = installedVersion
-        checkForUpdatesEnabled = settings.checkForUpdates
-        dismissedUpdate = settings.dismissedUpdateVersion
         bundleURL = settings.bundleURL
         listingURLs = settings.listingURLs
         listings = ListingBrowser(fetcher: ListingFetcher(transport: listingTransport), prober: prober)
@@ -375,30 +372,20 @@ public final class LauncherModel {
         isActive = active
         guard active, launchProbeTask == nil else { return }
         launchProbeTask = Task { [weak self] in await self?.refreshStatuses() }
-        if checkForUpdatesEnabled {
-            launchUpdateTask = Task { [weak self] in await self?.runUpdateCheck(manual: false) }
-        }
+        launchUpdateTask = Task { [weak self] in await self?.runUpdateCheck(manual: false) }
     }
 
     // MARK: launcher update check (0.8.0)
 
-    /// Turns the automatic launch check on or off. False when the setting could not be saved (the in-memory value still changes).
-    @discardableResult
-    public func setCheckForUpdatesEnabled(_ on: Bool) -> Bool {
-        checkForUpdatesEnabled = on
-        return settings.setCheckForUpdates(on)
-    }
-
-    /// Check for Updates...: always runs, whatever the toggle says, and always reports. Ignored while a check is in flight.
+    /// Check for Updates...: always runs and always reports. Ignored while a check is in flight.
     public func checkForUpdates() async { await runUpdateCheck(manual: true) }
 
     public func clearManualUpdateResult() { manualUpdateResult = nil }
 
-    /// Hides the banner for the current release; a newer release shows again.
+    /// Later: hides the banner for this session only. It is not stored, so it shows again at the next launch.
     public func dismissUpdate() {
         guard let u = availableUpdate else { return }
         dismissedUpdate = u.version
-        settings.setDismissedUpdateVersion(u.version)
     }
 
     /// Waits for the automatic check (for tests).
@@ -421,7 +408,7 @@ public final class LauncherModel {
         switch result {
         case .available(let version, let url):
             availableUpdate = AvailableUpdate(version: version, url: url)
-            if manual { dismissedUpdate = nil; settings.setDismissedUpdateVersion(nil) }
+            if manual { dismissedUpdate = nil }
         case .upToDate: availableUpdate = nil
         case .skipped, .failed: break // an automatic failure is silent; a manual one is in manualUpdateResult
         }
