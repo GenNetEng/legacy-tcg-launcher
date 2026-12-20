@@ -587,6 +587,16 @@ func runClientVariantChecks() async {
             do { try swapper(b, st).install(sha256: shaA); check("swap: next install repairs after a faulted reinstall", fileData(b, dllRel) == Data("A-dll".utf8) && fileData(b, "MacOS/x") == Data("A-exe".utf8)) }
             catch { check("swap: next install repairs after a faulted reinstall", false, "\(error)") }
 
+            // game starts after the stand-in exists: refused, rolled back; an empty file may remain, the next install repairs it
+            try? FileManager.default.removeItem(at: dll)
+            let gate = NSLock(); nonisolated(unsafe) var started = false
+            var late = swapper(b, st, running: { gate.lock(); defer { gate.unlock() }; return started })
+            late.afterStage = { gate.lock(); started = true; gate.unlock() }
+            expectSwap("swap: game started after the stand-in file was made is refused", .gameRunning) { try late.install(sha256: shaA) }
+            check("swap: that refusal leaves no journal or folders and the exe untouched", leftovers(b).isEmpty && fileData(b, "MacOS/x") == Data("A-exe".utf8), "\(leftovers(b))")
+            do { try swapper(b, st).install(sha256: shaA); check("swap: next install repairs the stand-in", fileData(b, dllRel) == Data("A-dll".utf8)) }
+            catch { check("swap: next install repairs the stand-in", false, "\(error)") }
+
             // a symlink where the file was is still refused
             let outside = FileManager.default.temporaryDirectory.appendingPathComponent("cv-link-\(UUID().uuidString)")
             try? Data("outside".utf8).write(to: outside)
@@ -609,12 +619,13 @@ func runClientVariantChecks() async {
             let dll = b.root.appendingPathComponent("Contents/" + hDLL), exe = b.root.appendingPathComponent("Contents/MacOS/x")
             try? FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: dll.path)
             try? swapper(b, st).install(sha256: shaA)
+            check("swap: mode check setup, install replaced the files", mode(dll) == 0o644 && ClientMarker.read(b)?.zipSHA256 == shaA)
             try? swapper(b, st).restoreOriginal()
             check("swap: restore keeps the original mode of every patch file", mode(dll) == 0o640 && mode(exe) == 0o755, "\(String(describing: mode(dll))) \(String(describing: mode(exe)))")
         }
         do { // #136: the test hooks are not public API
             let src = (try? String(contentsOfFile: "Sources/LauncherCore/ClientSwapper.swift", encoding: .utf8)) ?? ""
-            let publicHooks = ["faultAfterRenames", "abandonAfterRenames", "abandonAfterMarker", "afterWalk"].filter { h in
+            let publicHooks = ["faultAfterRenames", "abandonAfterRenames", "abandonAfterMarker", "afterWalk", "afterStage"].filter { h in
                 src.split(separator: "\n").contains { $0.contains("public var \(h)") }
             }
             check("swap: no test hook is declared public", !src.isEmpty && publicHooks.isEmpty, "\(publicHooks)")
