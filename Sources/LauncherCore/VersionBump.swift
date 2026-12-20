@@ -160,7 +160,7 @@ public enum BumpCommand {
     public static let usage = "usage: swift run BumpVersion <dev|rc|stable> [--dry-run]"
 
     public static func run(arguments: [String], directory: String,
-                           replace: (URL, URL) throws -> Void = { try FileManager.default.replaceItemAt($0, withItemAt: $1); () }) -> (status: Int32, output: String) {
+                           replace: (URL, URL) throws -> Void = { _ = try FileManager.default.replaceItemAt($0, withItemAt: $1) }) -> (status: Int32, output: String) {
         var type: BumpType?
         var dryRun = false
         for arg in arguments {

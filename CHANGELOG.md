@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.8.0] - 2026-12-20
+
+### Added
+- Update check (#109). At every launch the launcher reads `latest.json` from this repository (`raw.githubusercontent.com`, one read-only request, 5 s timeout, 256 KB cap, no redirects, nothing from your profiles or servers sent) and, if a newer release exists for your channel, shows a slim green banner: "Update available: SparkLab vX (you have vY)" with **View release** (opens the release page in your browser), **Later** (hides it until the next launch) and **Why am I seeing this?** (a popover with a close button and a link to the full explanation in the user guide). It never blocks Play and never downloads or installs anything.
+- **Check for Updates…** in the app menu, under About. Always works; a failed manual check says why, an automatic one is silent.
+- Channels in `latest.json`: `stable`, `rc` and `dev`. A build follows its own channel and every more settled one; the highest version wins. A development build with no version never checks.
+- `swift run BumpVersion <dev|rc|stable> [--dry-run]` (#113): bumps `VERSION` in `build-app.sh` and the matching `latest.json` entry together, prints the tag, refuses to go backwards and changes nothing on a refusal.
+- `docs/releasing.md` (release steps, channels), a user guide "Updates" section and a README paragraph, including how to block the host.
+
+### Changed
+- `CoreChecks` goes from 1099 to 1268 checks.
+
+### Known limitations
+- Not verified by hand in the packaged app: the Check for Updates… menu item and its three alerts, the popover close button and docs link, **Later** and **View release**, and the up-to-date path against the live file. The banner itself was verified from a temporary 0.0.1 build against the feed.
+- `latest.json` changes in the release PR and goes live on `main` on merge, so a release must be published right after the merge (a tag workflow is #115).
+- No minimum supported version yet (#114). Review follow-ups for the bump tool are in #116.
+- Still ad-hoc signed and not notarized; Apple silicon, macOS 14 or newer.
+
 ## [0.7.1] - 2026-12-19
 
 ### Fixed
