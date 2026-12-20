@@ -261,7 +261,8 @@ public final class LauncherModel {
         stalenessChecked.insert(profile.id)
         let service = patchService, url = profile.config.versionURL, sleeper = sleep
         // The approved zip's size plus 1 MiB: a longer answer cannot have the approved hash, so it reads as changed (#145).
-        let cap = clientStore.zipSize(sha256: binding.zipSHA256).map { $0 + (1 << 20) }
+        // No stored zip: Play reports the missing patch itself, so there is nothing to compare and nothing to download.
+        guard let cap = clientStore.zipSize(sha256: binding.zipSHA256).map({ $0 + (1 << 20) }) else { return }
         let tooBig = StalenessBox()
         let offer: PatchOffer? = await withTaskGroup(of: PatchOffer?.self) { group in
             group.addTask {
