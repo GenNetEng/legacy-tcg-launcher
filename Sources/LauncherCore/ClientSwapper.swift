@@ -20,6 +20,9 @@ public struct ClientSwapper: Sendable {
     public var faultAfterRenames: Int?
     public var abandonAfterRenames: Int?
     public var abandonAfterMarker = false
+    /// Runs with the target's path after it was checked and right before its rename pair (#127): lets a check
+    /// swap a folder for a symlink in that window.
+    public var afterWalk: (@Sendable (String) -> Void)?
 
     public init(bundle: GameBundle, store: ClientVariantStore, isGameRunning: (@Sendable () -> Bool)? = nil) {
         self.bundle = bundle
@@ -181,22 +184,47 @@ public struct ClientSwapper: Sendable {
         return fd
     }
 
-    private func realPath(_ path: String) -> String? {
-        guard let r = realpath(path, nil) else { return nil }
-        defer { free(r) }
-        return String(cString: r)
-    }
-
-    /// The target's parent must resolve inside the bundle; when `requireFile` the target must be a regular file, not a link.
-    private func checkTarget(_ fd: Int32, _ path: String, requireFile: Bool) throws {
+    /// Walks `path`'s folders from the `Contents` fd, each with `openat(O_NOFOLLOW)`, so a symlinked folder is refused and the
+    /// returned fd is the very folder that was checked (#127). Returns an owned fd for the parent folder and the leaf name.
+    /// When `requireFile` the leaf must be a regular file, not a link.
+    private func openParent(_ fd: Int32, _ path: String, requireFile: Bool) throws -> (dir: Int32, leaf: String) {
         guard (try? ClientPatch.relativePath("X.app/Contents/" + path)) == path else { throw ClientSwapError.io }
-        let parent = contentsURL.appendingPathComponent(path).deletingLastPathComponent().path
-        guard let rootReal = realPath(bundle.root.path), let parentReal = realPath(parent),
-              parentReal.hasPrefix(rootReal + "/Contents/") else { throw ClientSwapError.io }
+        var parts = path.split(separator: "/").map(String.init)
+        guard let leaf = parts.popLast() else { throw ClientSwapError.io }
+        var cur = dup(fd)
+        guard cur >= 0 else { throw ClientSwapError.io }
+        for part in parts {
+            let next = openat(cur, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            close(cur)
+            guard next >= 0 else { throw ClientSwapError.io }
+            cur = next
+        }
         if requireFile {
             var st = stat()
-            guard fstatat(fd, path, &st, AT_SYMLINK_NOFOLLOW) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw ClientSwapError.io }
+            guard fstatat(cur, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0, (st.st_mode & S_IFMT) == S_IFREG else { close(cur); throw ClientSwapError.io }
         }
+        return (cur, leaf)
+    }
+
+    /// Reads a regular file by name inside an open folder, never following a link.
+    private func readLeaf(_ dir: Int32, _ leaf: String, maxBytes: Int) -> Data? {
+        let f = openat(dir, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard f >= 0 else { return nil }
+        defer { close(f) }
+        var st = stat()
+        guard fstat(f, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size >= 0, Int(st.st_size) <= maxBytes else { return nil }
+        var out = Data(count: Int(st.st_size))
+        let total = out.count
+        var off = 0
+        let ok = out.withUnsafeMutableBytes { buf -> Bool in
+            while off < total {
+                let n = read(f, buf.baseAddress! + off, total - off)
+                if n <= 0 { return false }
+                off += n
+            }
+            return true
+        }
+        return ok ? out : nil
     }
 
     private func writeFile(_ fd: Int32, _ rel: String, _ data: Data, mode: UInt16) throws {
@@ -218,10 +246,6 @@ public struct ClientSwapper: Sendable {
         ok = ok && fsync(f) == 0
         ok = (close(f) == 0) && ok
         guard ok else { unlinkat(fd, rel, 0); throw ClientSwapError.io }
-    }
-
-    private func move(_ fd: Int32, _ from: String, _ to: String) throws {
-        guard renameat(fd, from, fd, to) == 0 else { throw ClientSwapError.io }
     }
 
     private func capture(_ paths: [String]) throws {
@@ -254,7 +278,10 @@ public struct ClientSwapper: Sendable {
     }
 
     private func perform(_ entries: [SwapEntry], marker newMarker: ClientMarker?, fd: Int32) throws {
-        for e in entries { try checkTarget(fd, e.path, requireFile: true) }
+        // Walk every target once; these folder fds stay open, so the rename and the verify act on the folders that were checked.
+        var parents: [(dir: Int32, leaf: String)] = []
+        defer { for p in parents { close(p.dir) } }
+        for e in entries { parents.append(try openParent(fd, e.path, requireFile: true)) }
         let id = UUID().uuidString
         var journal = Journal(previousMarker: ClientMarker.read(bundle), stageDir: ".sparklab-stage-\(id)", undoDir: ".sparklab-undo-\(id)", entries: [])
         var journalWritten = false
@@ -267,17 +294,19 @@ public struct ClientSwapper: Sendable {
             }
             try writeJournal(journal, fd: fd)
             journalWritten = true
-            guard !isGameRunning() else { throw ClientSwapError.gameRunning }
             var done = 0
-            for je in journal.entries {
-                try move(fd, je.path, je.undo)
-                try move(fd, je.stage, je.path)
+            for (je, parent) in zip(journal.entries, parents) {
+                // The game may start while files are moving (#126): check again before every file, roll back if it did.
+                guard !isGameRunning() else { throw ClientSwapError.gameRunning }
+                afterWalk?(je.path)
+                guard renameat(parent.dir, parent.leaf, fd, je.undo) == 0 else { throw ClientSwapError.io }
+                guard renameat(fd, je.stage, parent.dir, parent.leaf) == 0 else { throw ClientSwapError.io }
                 done += 1
                 if abandonAfterRenames == done { throw AbandonSignal() }
                 if faultAfterRenames == done { throw ClientSwapError.io }
             }
-            for (je, e) in zip(journal.entries, entries) {
-                guard let now = readRegularFile(contentsURL.appendingPathComponent(je.path), maxBytes: e.data.count), now == e.data
+            for (parent, e) in zip(parents, entries) {
+                guard let now = readLeaf(parent.dir, parent.leaf, maxBytes: e.data.count), now == e.data
                 else { throw ClientSwapError.verifyFailed }
             }
             if let newMarker { try writeMarkerOnly(newMarker) }
@@ -312,8 +341,9 @@ public struct ClientSwapper: Sendable {
         for e in j.entries.reversed() {
             var st = stat()
             guard fstatat(fd, e.undo, &st, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
-            try checkTarget(fd, e.path, requireFile: false)
-            try move(fd, e.undo, e.path)
+            let parent = try openParent(fd, e.path, requireFile: false)
+            defer { close(parent.dir) }
+            guard renameat(fd, e.undo, parent.dir, parent.leaf) == 0 else { throw ClientSwapError.io }
         }
         if let m = j.previousMarker { try writeMarkerOnly(m) }
         else { do { try ClientMarker.remove(from: bundle) } catch { throw ClientSwapError.io } }

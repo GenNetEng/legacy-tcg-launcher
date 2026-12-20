@@ -49,6 +49,20 @@ func runRealBundleChecks() async {
     let sigBefore = codesignOK()
     print("INFO  stock copy codesign --verify --deep --strict: \(sigBefore ? "valid" : "not valid (a launcher-edited cake.cfg is enough)")")
 
+    // 0. #127: no folder on any patch path is a symlink, so the no-follow walk accepts the real bundle.
+    do {
+        let linked = verified.files.filter { f in
+            var dir = copy.appendingPathComponent("Contents")
+            for part in f.path.split(separator: "/").dropLast() {
+                dir = dir.appendingPathComponent(String(part))
+                var st = stat()
+                if lstat(dir.path, &st) != 0 || (st.st_mode & S_IFMT) != S_IFDIR { return true }
+            }
+            return false
+        }
+        check("real bundle: every patch path walks without a symlinked folder", linked.isEmpty, "\(linked.map(\.path))")
+    }
+
     // 1. Install: exactly the 5 files plus the marker change.
     do {
         try swapper().install(sha256: sha)
