@@ -105,8 +105,8 @@ public enum StatusMessages {
 
     public static let clientRecoveryFailed = Status(text: "An interrupted game client change couldn't be undone. Reinstall the game to get its stock files back.", kind: .error)
 
-    public static func launched(_ name: String) -> Status {
-        Status(text: "Launched \(name). \(hint)", kind: .info)
+    public static func launched(_ name: String, firstLaunchHint: Bool = true) -> Status {
+        Status(text: firstLaunchHint ? "Launched \(name). \(hint)" : "Launched \(name).", kind: .info)
     }
 
     public static func launch(_ error: LaunchError) -> Status {
@@ -138,8 +138,8 @@ public enum StatusMessages {
         }
     }
 
-    public static func launched(_ name: String, note: ClientPrepareNote?) -> Status {
-        let base = launched(name)
+    public static func launched(_ name: String, note: ClientPrepareNote?, firstLaunchHint: Bool = true) -> Status {
+        let base = launched(name, firstLaunchHint: firstLaunchHint)
         switch note {
         case nil: return base
         case .missingVariant?:
