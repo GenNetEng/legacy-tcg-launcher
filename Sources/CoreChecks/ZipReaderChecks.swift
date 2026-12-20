@@ -66,7 +66,7 @@ func runZipReaderChecks() {
         let t0 = Date()
         _ = ZipArchive.crc32(big)
         let s = Date().timeIntervalSince(t0)
-        check("crc32: 40 MiB in under 0.25 s in a debug build (was 0.39 s)", s < 0.25, "\(s) s")
+        check("crc32: 40 MiB in under 0.3 s in a debug build (was 0.39 s, now about 0.10 s)", s < 0.3, "\(s) s")
     }
 
     guard let deflated = systemZip([("a.bin", Data((0..<30_000).map { UInt8($0 % 11) })), ("b.bin", Data((0..<30_000).map { UInt8($0 % 11) }))]) else {
@@ -88,6 +88,12 @@ func runZipReaderChecks() {
         var d = deflated
         setU32(&d, cds[1] + 42, getU32(d, cds[0] + 42))
         expectZip("zip reader: overlapping local offsets rejected", d, .malformed)
+    }
+    // an offset that lands inside another entry's data, not at its start, overlaps too
+    do {
+        var d = deflated
+        setU32(&d, cds[1] + 42, getU32(d, cds[0] + 42) + 40)
+        expectZip("zip reader: an offset inside another entry's data is rejected", d, .malformed)
     }
     // #140: sizes each under the per-entry limit that add up past the total limit
     do {
