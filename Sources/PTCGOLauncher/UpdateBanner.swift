@@ -21,17 +21,18 @@ struct UpdateBanner: View {
             .lineLimit(1).truncationMode(.tail)
             Button("Why am I seeing this?") { showWhy = true }
                 .buttonStyle(.plain).foregroundStyle(Color.primaryHi).underline().font(.system(size: 12)).fixedSize()
+                .accessibilityAddTraits(.isLink).accessibilityHint("Opens an explanation")
                 .popover(isPresented: $showWhy, arrowEdge: .bottom) { WhyUpdatePopover(close: { showWhy = false }) }
             Spacer(minLength: 8)
             Button("View release ↗") { NSWorkspace.shared.open(update.url) }
-                .buttonStyle(AppButtonStyle(kind: .primary)).controlSize(.small)
+                .buttonStyle(AppButtonStyle(kind: .primary))
             Button("Later", action: later).buttonStyle(AppButtonStyle(kind: .secondary))
         }
         .font(.system(size: 13))
         .padding(.horizontal, 16).frame(height: 40)
         .background(Color.primaryTeal.opacity(0.14))
         .overlay(alignment: .bottom) { Rectangle().fill(Color.primaryTeal.opacity(0.5)).frame(height: 1) }
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .contain).accessibilityLabel("Update available")
     }
 }
 
@@ -43,7 +44,7 @@ private struct WhyUpdatePopover: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(UpdateInfo.whyTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.textStrong)
                 Spacer()
-                Button { close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
+                Button { close() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 24, height: 24).contentShape(Rectangle()) }
                     .buttonStyle(.plain).foregroundStyle(Color.textMuted).accessibilityLabel("Close")
                     .keyboardShortcut(.cancelAction)
             }
@@ -52,7 +53,7 @@ private struct WhyUpdatePopover: View {
             Button(UpdateInfo.fullExplanation + " ↗") {
                 if let url = HelpLinks.url("updates") { NSWorkspace.shared.open(url) }
             }
-            .buttonStyle(.plain).foregroundStyle(Color.primaryHi).underline()
+            .buttonStyle(.plain).foregroundStyle(Color.primaryHi).underline().accessibilityAddTraits(.isLink)
         }
         .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
         .padding(14).frame(width: 340, alignment: .leading)
