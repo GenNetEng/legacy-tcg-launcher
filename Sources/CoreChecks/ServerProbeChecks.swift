@@ -115,8 +115,8 @@ func runServerProbeChecks() async {
     }
     do {
         let (s, t) = await probe([:], versionURL: "not a url", hostname: "example.com")
-        check("probe: malformed versionURL -> offline, no requests",
-              s.state == .offline && t.requested.isEmpty, "got \(s.state)")
+        check("probe: malformed versionURL -> blocked, no requests",
+              s.state == .blocked && t.requested.isEmpty, "got \(s.state)")
     }
     do {
         let (_, t) = await probe(["/health": .reply(status: 200, body: readyBody), "/motd.json": .fail],
