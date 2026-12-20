@@ -218,6 +218,7 @@ public final class LauncherModel {
             let updated = try patchService.approve(offer, for: profile.id)
             if let i = profiles.firstIndex(where: { $0.id == profile.id }) { profiles[i] = updated }
         } catch {
+            dropOrphanVariant(sha, storedBefore: storedBefore)
             status = Status(text: "Couldn't save the server patch approval.", kind: .error)
             return
         }
@@ -229,8 +230,7 @@ public final class LauncherModel {
             status = Status(text: "Client patch installed (build \(offer.build)).", kind: .info)
         } catch {
             setBinding(previous, for: profile.id) // a failed Review keeps the patch that was already working
-            // #149: drop the variant this attempt stored unless it was there before or any profile still names it.
-            if !storedBefore, !profiles.contains(where: { $0.clientBinding?.zipSHA256 == sha }) { try? clientStore.remove(sha256: sha) }
+            dropOrphanVariant(sha, storedBefore: storedBefore)
             patchError = error as? ClientSwapError ?? .io
         }
     }
@@ -268,6 +268,11 @@ public final class LauncherModel {
         // A confirm or restore may have finished while the fetch ran: only write for the binding the check started with.
         guard let offer, profiles.first(where: { $0.id == profile.id })?.clientBinding?.zipSHA256 == binding.zipSHA256 else { return }
         stalenessByProfile[profile.id] = PatchStaleness.evaluate(binding: binding, serverBuild: offer.build, zipSHA256: offer.patch.zipSHA256)
+    }
+
+    /// #149: drop the variant a failed attempt stored, unless it was there before or any profile still names it.
+    private func dropOrphanVariant(_ sha: String, storedBefore: Bool) {
+        if !storedBefore, !profiles.contains(where: { $0.clientBinding?.zipSHA256 == sha }) { try? clientStore.remove(sha256: sha) }
     }
 
     private func setBinding(_ binding: ClientBinding?, for id: UUID) {
