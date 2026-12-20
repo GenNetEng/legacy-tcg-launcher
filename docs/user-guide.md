@@ -84,7 +84,7 @@ The launcher tells you when a newer SparkLab release exists. Staying current kee
 - **Why am I seeing this?** The link in the banner opens a short explanation with a close button (X, or Esc) and a link to this section.
 - **When it checks.** Once at every launch, and whenever you choose **Check for Updates…** under the app menu (next to About). There is no timer and no setting to turn it off. **Check for Updates…** always shows a result: up to date, update available, or why it could not check. The automatic check at launch says nothing if it fails.
 - **What is sent.** One read-only request to `raw.githubusercontent.com` (the repository's public `latest.json`, which names the newest published version of each release channel: stable, release candidate and dev), over https, with no cookies, no account and no body. Like any web request it exposes your IP address to GitHub. Nothing about you, your profiles, your servers or your game is sent. To block it entirely, block that host in your firewall; the launcher works the same without it.
-- **What it never does.** The launcher never downloads, installs, replaces or runs anything by itself. To update, use **View release**, download the zip from the release page and replace the app (see the [README](../README.md#install-from-a-release), including the `.sha256` check).
+- **What it never does.** The launcher never downloads, installs, replaces or runs anything by itself. To update, use **View release**, download the installer (`.pkg`) or the zip from the release page and install it over the old app (see the [README](../README.md#install-from-a-release), including the `.sha256` check).
 - **Channels.** A normal release follows stable releases only. A release-candidate or dev build also follows its own channel, so testers hear about newer test builds and are moved to the final release when it ships.
 - **Development builds** (no version number, such as `swift run`) do not check.
 
@@ -100,7 +100,7 @@ The first Play saves your original `cake.cfg` as `cake.cfg.orig` in the same fol
 
 ## Troubleshooting
 
-- **macOS blocks the launcher the first time**: it is ad-hoc signed and not notarized. See the install steps in the [README](../README.md#install-from-a-release).
+- **macOS blocks the installer or the launcher the first time**: both are unsigned and not notarized. For the installer (`.pkg`), click Done, then open System Settings > Privacy & Security and click **Open Anyway**. See the install steps in the [README](../README.md#install-from-a-release).
 - **Play says it could not write cake.cfg**: allow the launcher under System Settings > Privacy & Security > **App Management**, then press Play again.
 - **"invalid" next to the game path**: the chosen app has no `cake.cfg`. Press **Change** and pick the game.
 - **"Error during update" in the game**: the server expects a newer client. If its card offers **Apply server patch…**, see [Client patching](#client-patching). Otherwise ask the server's operator for a client patch.
