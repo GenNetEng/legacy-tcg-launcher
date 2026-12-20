@@ -192,11 +192,25 @@ func runClientPatchModelChecks() async {
     } else { check("model: rig restore count", false) }
 
     // #146: a mid-swap fault injected through the model seam
+    do {
+        let t = FakeProbeTransport(routes: patchTestRoutes(zipA))
+        if let r = await MainActor.run(body: { rig(t) }) {
+            await r.model.requestPatchOffer(); await r.model.confirmPatch()
+            let before = await MainActor.run { r.model.selectedProfile?.clientBinding }
+            await MainActor.run { r.model.swapperHook = { $0.faultAfterRenames = 1 } }
+            t.setRoutes(patchTestRoutes(patchTestZip(dll: "B-dll", exe: "B-exe"), build: 5851))
+            await r.model.requestPatchOffer(); await r.model.confirmPatch()
+            let s = await MainActor.run { (r.model.patchError, r.model.selectedProfile?.clientBinding, r.model.isPatching) }
+            check("model: mid-swap fault sets an error, keeps the previous binding", s.0 == .io && s.1 == before && before != nil && !s.2, "\(String(describing: s.0)) \(String(describing: s.1))")
+            check("model: mid-swap fault rolls the bundle back to the installed patch", file(r.bundle, "MacOS/x") == Data("A-exe".utf8) && file(r.bundle, "Resources/Data/Managed/core.dll") == Data("A-dll".utf8) && ClientMarker.read(r.bundle)?.build == 5840)
+            check("model: mid-swap fault leaves no orphan variant", ClientVariantStore(directory: r.dir.appendingPathComponent("clients")).allRecords().count == 1)
+        } else { check("model: rig fault seeded", false) }
+    }
     if let r = await MainActor.run(body: { rig(tA) }) {
         await MainActor.run { r.model.swapperHook = { $0.faultAfterRenames = 1 } }
         await r.model.requestPatchOffer(); await r.model.confirmPatch()
         let s = await MainActor.run { (r.model.patchError, r.model.selectedProfile?.clientBinding, r.model.isPatching) }
-        check("model: mid-swap fault sets an error and binds nothing", s.0 == .io && s.1 == nil && !s.2, "\(String(describing: s.0)) \(String(describing: s.1))")
+        check("model: mid-swap fault on a first Apply binds nothing", s.0 == .io && s.1 == nil && !s.2, "\(String(describing: s.0)) \(String(describing: s.1))")
         check("model: mid-swap fault rolls the bundle back to stock", file(r.bundle, "MacOS/x") == Data("stock-exe".utf8) && file(r.bundle, "Resources/Data/Managed/core.dll") == Data("stock-dll".utf8) && ClientMarker.read(r.bundle) == nil)
         check("model: mid-swap fault leaves no orphan variant and no leftovers", storeEmpty(r.dir)
               && ((try? FileManager.default.contentsOfDirectory(atPath: r.bundle.root.appendingPathComponent("Contents").path)) ?? []).filter { $0.hasPrefix(".sparklab") }.isEmpty)
