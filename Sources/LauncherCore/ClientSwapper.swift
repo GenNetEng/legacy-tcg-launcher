@@ -37,19 +37,21 @@ public struct ClientSwapper: Sendable {
     private func installLocked(sha256 sha: String, fd: Int32) throws {
         if isGameRunning() {
             // Nothing to change while the game runs; files that already match the marker are fine to launch with.
-            if ClientMarker.read(bundle)?.zipSHA256 == sha, markerIntact(sha256: sha) { return }
+            var st = stat()
+            let noJournal = lstat(contentsURL.appendingPathComponent(Self.journalName).path, &st) != 0 && errno == ENOENT
+            if noJournal, ClientMarker.read(bundle)?.zipSHA256 == sha, markerIntact(sha256: sha) { return }
             throw ClientSwapError.gameRunning
         }
         try recoverLocked(fd: fd)
         guard store.record(sha256: sha) != nil else { throw ClientSwapError.missingVariant }
+        // The marker is a claim; only matching files make it true (#130). Intact files need no stored zip to launch.
+        if ClientMarker.read(bundle)?.zipSHA256 == sha, markerIntact(sha256: sha) { return }
         let files: [PatchFile]
         do { files = try store.patchFiles(sha256: sha) }
         catch VariantStoreError.notFound { throw ClientSwapError.missingVariant }
         catch VariantStoreError.mismatch { throw ClientSwapError.verifyFailed }
         catch { throw ClientSwapError.io }
         let oldMarker = ClientMarker.read(bundle)
-        // The marker is a claim; only matching files make it true (#130). Otherwise reinstall over the bundle.
-        if oldMarker?.zipSHA256 == sha, markerIntact(sha256: sha) { return }
         let newMarker = ClientMarker(build: store.record(sha256: sha)?.build ?? 1, zipSHA256: sha)
         let newPaths = files.map(\.path)
 
@@ -62,8 +64,8 @@ public struct ClientSwapper: Sendable {
                 // Stock copies exist, but a path they lack may already be patched in the bundle (#132): capturing it
                 // would record patched bytes as stock.
                 let toCapture = newPaths.filter { p in !originals.contains { $0.path == p } }
-                if !toCapture.isEmpty, let held = heldVariant(preferring: sha), let rec = store.record(sha256: held),
-                   toCapture.contains(where: { p in rec.files.contains { $0.path == p } }) { throw ClientSwapError.originalsUnknown }
+                if !toCapture.isEmpty, store.allRecords().contains(where: { r in
+                       matchesBundle(r) && toCapture.contains(where: { p in r.files.contains { $0.path == p } }) }) { throw ClientSwapError.originalsUnknown }
                 try capture(toCapture)
             } else if let held = heldVariant(preferring: sha) {
                 // D2: the bundle already holds a stored variant and has no marker. Never capture patched files as stock.

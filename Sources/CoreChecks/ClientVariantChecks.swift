@@ -654,6 +654,11 @@ func runClientVariantChecks() async {
             _ = try? adapter.prepare(for: boundP)
             check("verify: changed file under a matching marker is reinstalled", fileData(b, "MacOS/x") == Data("A-exe".utf8) && ClientMarker.read(b)?.zipSHA256 == shaA && leftovers(b).isEmpty)
             check("verify: reinstall keeps the stock copies", ((try? st.originals(for: b)) ?? nil)?.first { $0.path == "MacOS/x" }?.data == Data("stock-exe".utf8))
+            let zipURL = st.directory.appendingPathComponent("\(shaA)/patch.zip")
+            try? FileManager.default.removeItem(at: zipURL)
+            var intactNoZipOK = true
+            do { _ = try adapter.prepare(for: boundP) } catch { intactNoZipOK = false }
+            check("verify: intact files launch even when the stored zip is gone", intactNoZipOK)
             var intactRunningOK = true
             do { _ = try running.prepare(for: boundP) } catch { intactRunningOK = false }
             check("verify: intact files while game runs still pass", intactRunningOK)
