@@ -517,6 +517,7 @@ await runClientPatchModelChecks()
 await runClientPatchSheetChecks()
 runClientPatchStatusChecks()
 await runUpdateCheckChecks()
+runBumpVersionChecks()
 await runRealBundleChecks()
 
 print("\n\(passes) passed, \(failures) failed")

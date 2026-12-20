@@ -1,6 +1,11 @@
 # Releasing
 
-1. In the release PR, bump `VERSION` in `build-app.sh` **and** the entry for `VERSION`'s channel in `latest.json` to the same version (an rc build updates `rc`, a dev build `dev`, a final release `stable`; the other channels keep naming their own releases, so `latest.json` as a whole does not always equal `VERSION`) (the link is `https://github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v<version>`). Update `CHANGELOG.md`. A check fails if that entry and `VERSION` disagree. (A script to do both is planned.)
+1. In the release PR, run `swift run BumpVersion <dev|rc|stable>` from the repository root. It sets `VERSION` in `build-app.sh` **and** the entry for the new version's channel in `latest.json`, and prints the tag to create (`swift run BumpVersion <type> --dry-run` shows the change without writing). Then update `CHANGELOG.md`. `latest.json` as a whole does not always equal `VERSION`: the other channels keep naming their own releases, and a check fails only if the entry for `VERSION`'s channel and `VERSION` disagree.
+   - `dev`: from `X.Y.Z-dev.N` gives `-dev.(N+1)`; from a stable `X.Y.Z` it starts the next MVP at `X.(Y+1).0-dev.1`. Refused from an rc (a dev would sort below it).
+   - `rc`: from `-dev.N` gives `-rc.1`; from `-rc.N` gives `-rc.(N+1)`. Refused from a stable release.
+   - `stable`: from `-dev.N` or `-rc.N` drops the suffix, and removes `rc` and `dev` entries that are not above the new release. Refused from a stable release.
+   - To go straight from one release to the next with no pre-release builds (for example 0.7.1 to 0.8.0), run `dev` and then `stable` in the same PR: the result is `VERSION` 0.8.0, `stable` 0.8.0 and no leftover `dev` entry.
+   - A refusal changes nothing. By hand, if ever needed: edit both files to the same version, link `https://github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v<version>`.
 2. Merge the release PR, then right away: `./build-app.sh && ./package-release.sh`, tag `v<version>` and publish the release with the zip and its `.sha256`.
 
 `latest.json` is live on `main` the moment the PR merges, so until the release is published a launcher on an older version shows the banner and **View release** leads to a page that does not exist yet. Publish promptly after the merge.
