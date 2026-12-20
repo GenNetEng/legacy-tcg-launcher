@@ -520,6 +520,7 @@ func runClientVariantChecks() async {
             expectSwap("swap: symlinked folder on a patch path refused", .io) { try swapper(b, st).install(sha256: shaA) }
             check("swap: symlinked folder target untouched, nothing changed", (try? Data(contentsOf: elsewhere.appendingPathComponent("core.dll"))) == Data("stock-dll".utf8)
                   && fileData(b, "MacOS/x") == Data("stock-exe".utf8) && ClientMarker.read(b) == nil && leftovers(b).isEmpty, "\(leftovers(b))")
+            check("swap: symlinked folder refused before originals are captured", ((try? st.originals(for: b)) ?? nil) == nil)
 
             let (b2, st2) = fresh()
             let real = b2.root.appendingPathComponent(managed), moved = real.deletingLastPathComponent().appendingPathComponent("Managed.real")
