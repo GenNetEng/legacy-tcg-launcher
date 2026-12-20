@@ -352,6 +352,13 @@ private func runPresentationChecks() {
     check("present: online has no reason", on.reasonText == nil)
     check("present: reason is capitalized for display", pres(ServerStatus(state: .offline, reason: "unreachable")).reasonText == "Unreachable"
           && pres(ServerStatus(state: .offline, reason: "blocked URL")).reasonText == "Blocked URL")
+    // #154: a policy-blocked URL is "Not checked", not Offline.
+    do {
+        let bl = pres(ServerStatus(state: .blocked, reason: "blocked URL"))
+        check("present: blocked is Not checked, neutral, with accurate reason",
+              bl.label == "Not checked" && bl.tint == .neutral && bl.portText == "unknown"
+              && bl.reasonText == "Plain http isn't probed. Use https, or ignore this; Play still works.", "got \(bl.label) \(bl.tint) \(String(describing: bl.reasonText))")
+    }
     check("present: every state has its own symbol",
           Set([on.symbol, st.symbol, pa.symbol, off.symbol, pres(ServerStatus(state: .checking)).symbol]).count == 5)
     let ch = pres(ServerStatus(state: .checking))

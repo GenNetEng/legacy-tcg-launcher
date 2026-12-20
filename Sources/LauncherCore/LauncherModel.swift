@@ -62,7 +62,12 @@ public final class LauncherModel {
     /// False while the window is inactive; edit-triggered probes wait until it is active again.
     private var isActive = true
     private var refreshGeneration = 0
-    private var inFlightRefreshes = 0
+    /// Refresh runs that have not been cancelled, by generation. A cancelled run still drains its probes but no longer counts.
+    private var liveRefreshes: [Int: RefreshFlag] = [:]
+    /// Bumped when a run is cancelled, so views reading `isRefreshing` update.
+    private var refreshEpoch = 0
+    /// True while a refresh that has not been cancelled is running (drives the Refresh button).
+    public var isRefreshing: Bool { _ = refreshEpoch; return liveRefreshes.values.contains { !$0.isCancelled } }
     /// Selection to restore when a new-profile draft is cancelled.
     private var returnSelection: UUID?
     /// Name a new draft started with; if it is still that at first save, the server's name may replace it.
@@ -309,8 +314,19 @@ public final class LauncherModel {
     public func refreshStatuses() async {
         refreshGeneration += 1
         let generation = refreshGeneration
-        inFlightRefreshes += 1
-        defer { inFlightRefreshes -= 1 }
+        let flag = RefreshFlag()
+        liveRefreshes[generation] = flag
+        defer { liveRefreshes[generation] = nil }
+        let bump: @Sendable @MainActor () -> Void = { [weak self] in self?.refreshEpoch += 1 }
+        await withTaskCancellationHandler {
+            await runRefresh(generation: generation)
+        } onCancel: {
+            flag.cancel()
+            Task { @MainActor in bump() }
+        }
+    }
+
+    private func runRefresh(generation: Int) async {
         readInstalledBuild()
         let targets = profiles.compactMap { p in unsaved.contains(p.id) ? nil : Self.key(p).map { (p.id, $0) } }
         for (id, _) in targets where statuses[id] == nil { statuses[id] = ServerStatus(state: .checking) }
@@ -328,9 +344,9 @@ public final class LauncherModel {
         }
     }
 
-    /// The Refresh button: does nothing while a refresh (launch or manual) is already in flight.
+    /// The Refresh button: does nothing while a live (not cancelled) refresh is in flight.
     public func manualRefresh() async {
-        guard inFlightRefreshes == 0 else { return }
+        guard !isRefreshing else { return }
         await refreshStatuses()
     }
 
@@ -681,4 +697,12 @@ public final class LauncherModel {
         }
         isLaunching = false
     }
+}
+
+/// Set synchronously from a task's cancellation handler, readable from the main actor.
+private final class RefreshFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    var isCancelled: Bool { lock.withLock { cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
 }

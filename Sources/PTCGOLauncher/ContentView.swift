@@ -196,7 +196,7 @@ private struct TabBar: View {
                     .disabled(!model.issues.isEmpty)
             } else {
                 Button { Task { await model.manualRefresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .buttonStyle(AppButtonStyle(kind: .secondary)).disabled(model.selectedProfile == nil)
+                    .buttonStyle(AppButtonStyle(kind: .secondary)).disabled(model.selectedProfile == nil || model.isRefreshing)
             }
         }
         .padding(.horizontal, 24).frame(height: 48).background(Color.surface)

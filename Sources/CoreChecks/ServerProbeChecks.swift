@@ -100,7 +100,7 @@ func runServerProbeChecks() async {
     do {
         let (s, t) = await probe(["/health": .reply(status: 200, body: readyBody)],
                                  versionURL: "http://example.com/", hostname: "example.com")
-        check("probe: http non-loopback blocked", s.state == .offline && s.reason == "blocked URL", "got \(s.state) \(String(describing: s.reason))")
+        check("probe: http non-loopback blocked", s.state == .blocked && s.reason == "blocked URL", "got \(s.state) \(String(describing: s.reason))")
         check("probe: blocked URL makes no requests", t.requested.isEmpty && t.tcpCalls.isEmpty)
     }
     for host in ["127.0.0.1", "localhost", "[::1]"] {
@@ -192,13 +192,13 @@ func runServerProbeChecks() async {
         let (s, _) = await probe(["/health": .reply(status: 200, body: readyBody, finalURL: httpsURL), "/motd.json": .fail])
         check("probe: scheme-changing redirect -> offline", s.state == .offline, "got \(s.state)")
     }
-    // URL rules, table-driven. Blocked = offline "blocked URL" and no request made.
+    // URL rules, table-driven. Blocked = state blocked, reason "blocked URL", and no request made.
     let blocked = ["http://localhost./", "http://127.0.0.1.evil.com/", "http://2130706433/", "http://0x7f.0.0.1/",
                    "http://user@127.0.0.1/", "https://user:pw@example.com/", "ftp://example.com/", "file:///etc/passwd",
                    "javascript:alert(1)", "http://evil.com/", "//example.com/", ""]
     for u in blocked {
         let (s, t) = await probe(["/health": .reply(status: 200, body: readyBody)], versionURL: u)
-        check("probe: blocked URL \(u.debugDescription)", s.state == .offline && t.requested.isEmpty && t.tcpCalls.isEmpty, "got \(s) requested \(t.requested)")
+        check("probe: blocked URL \(u.debugDescription)", s.state == .blocked && t.requested.isEmpty && t.tcpCalls.isEmpty, "got \(s) requested \(t.requested)")
     }
     for u in ["HTTP://LOCALHOST:8000/", "http://127.0.0.1:8000/", "https://Example.COM/", "  http://127.0.0.1:8000/  "] {
         let (s, t) = await probe(["/health": .reply(status: 200, body: readyBody), "/motd.json": .fail], versionURL: u)

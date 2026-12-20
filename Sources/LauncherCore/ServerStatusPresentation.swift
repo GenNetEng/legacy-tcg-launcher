@@ -42,7 +42,11 @@ public struct ServerStatusPresentation: Equatable, Sendable {
         let port = ServerProbe.gamePort
         let latency = status?.latencyMs.map { "\($0) ms" } ?? "—"
         latencyText = latency
-        reasonText = status?.state == .offline && reason?.isEmpty == false ? reason.map { $0.prefix(1).uppercased() + $0.dropFirst() } : nil
+        if status?.state == .blocked {
+            reasonText = "Plain http isn't probed. Use https, or ignore this; Play still works."
+        } else {
+            reasonText = status?.state == .offline && reason?.isEmpty == false ? reason.map { $0.prefix(1).uppercased() + $0.dropFirst() } : nil
+        }
 
         switch status?.state {
         case .online:
@@ -57,6 +61,9 @@ public struct ServerStatusPresentation: Equatable, Sendable {
         case .offline:
             label = "Offline"; symbol = .cross; tint = .offline; portText = "unknown"
             accessibilityLabel = reasonText.map { "Server offline, \($0.lowercased())" } ?? "Server offline"
+        case .blocked:
+            label = "Not checked"; symbol = .hollow; tint = .neutral; portText = "unknown"
+            accessibilityLabel = "Server not checked, URL not probed"
         case .checking:
             label = "Checking…"; symbol = .hollow; tint = .neutral; portText = "…"
             accessibilityLabel = "Checking server"
