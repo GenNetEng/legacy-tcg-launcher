@@ -688,7 +688,9 @@ public final class LauncherModel {
         do {
             let result = try await launcher.play(profile)
             lastAppliedID = profile.id
-            status = StatusMessages.launched(profile.name, note: result.clientNote)
+            if !gameRunning { // the poll may have seen the game start during the await
+                status = StatusMessages.launched(profile.name, note: result.clientNote, firstLaunchHint: result.firstLaunchHint)
+            }
             if profile.clientBinding != nil { Task { await checkPatchStaleness() } } // after launch; never delays Play
         } catch let e as LaunchError {
             status = StatusMessages.launch(e)

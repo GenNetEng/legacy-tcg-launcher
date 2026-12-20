@@ -42,7 +42,7 @@ public protocol ClientSwapping: Sendable {
 }
 
 public struct LaunchResult: Equatable, Sendable {
-    /// The first launch after a server switch re-downloads client data; UI shows a hint.
+    /// True when this launch switched the cfg to a different server (the game re-downloads data); UI shows a hint.
     public let firstLaunchHint: Bool
     public let clientNote: ClientPrepareNote?
 
@@ -77,6 +77,9 @@ public struct GameLauncher: Sendable {
             catch let e as ClientSwapError { throw LaunchError.clientSwapFailed(e) }
             catch { throw LaunchError.clientSwapFailed(.io) }
         }
+        // The game re-downloads data only when the server changes; the cfg on disk is the last applied one.
+        let previous = try? String(contentsOf: bundle.cfgURL, encoding: .utf8)
+        let serverChanged = previous != profile.config.serialize()
         do { try writer.apply(profile) }
         catch let e as CfgWriterError { throw LaunchError.applyFailed(e) }
         catch let e as CakeConfigError { throw LaunchError.invalidProfile(e) }
@@ -86,6 +89,6 @@ public struct GameLauncher: Sendable {
             let ns = error as NSError
             throw LaunchError.launchFailed("\(ns.domain) \(ns.code): \(ns.localizedDescription)")
         }
-        return LaunchResult(firstLaunchHint: true, clientNote: note)
+        return LaunchResult(firstLaunchHint: serverChanged, clientNote: note)
     }
 }
