@@ -1,15 +1,19 @@
 # Releasing
 
-1. In the release PR, run `swift run BumpVersion <dev|rc|stable>` from the repository root. It sets `VERSION` in `build-app.sh` **and** the entry for the new version's channel in `latest.json`, and prints the tag to create (`swift run BumpVersion <type> --dry-run` shows the change without writing). Then update `CHANGELOG.md`. `latest.json` as a whole does not always equal `VERSION`: the other channels keep naming their own releases, and a check fails only if the entry for `VERSION`'s channel and `VERSION` disagree.
+A release has three steps, in this order, so `latest.json` never names a release page that does not exist yet.
+
+1. **Release PR.** Run `swift run BumpVersion <dev|rc|stable> --skip-feed` from the repository root. It sets `VERSION` in `build-app.sh` only, leaves `latest.json` untouched, and prints the tag to create (add `--dry-run` to see the change without writing). Then update `CHANGELOG.md`. Merge the PR.
    - `dev`: from `X.Y.Z-dev.N` gives `-dev.(N+1)`; from a stable `X.Y.Z` it starts the next MVP at `X.(Y+1).0-dev.1`. Refused from an rc (a dev would sort below it).
    - `rc`: from `-dev.N` gives `-rc.1`; from `-rc.N` gives `-rc.(N+1)`. Refused from a stable release.
-   - `stable`: from `-dev.N` or `-rc.N` drops the suffix, and removes `rc` and `dev` entries that are not above the new release. Refused from a stable release.
-   - To go straight from one release to the next with no pre-release builds (for example 0.7.1 to 0.8.0), run `dev` and then `stable` in the same PR: the result is `VERSION` 0.8.0, `stable` 0.8.0 and no leftover `dev` entry.
-   - A refusal changes nothing. By hand, if ever needed: edit both files to the same version, link `https://github.com/GenNetEng/legacy-tcg-launcher/releases/tag/v<version>`.
-2. Merge the release PR, then right away: `./build-app.sh && ./package-release.sh`, tag `v<version>` and publish the release with both assets and a checksum for each: `PTCGOLauncher-<version>-macos-arm64.zip` and `PTCGOLauncher-<version>-macos-arm64.pkg`, plus `<file>.sha256` for each (`package-release.sh` builds and verifies both and prints the `gh release create` command).
-   - The installer's Welcome screen (`tools/installer/resources/welcome.html`) says the launcher is currently a pre-release (beta) version and that the installer is unsigned. When the project leaves pre-release, or the installer is signed and notarized, update that text in the same PR.
+   - `stable`: from `-dev.N` or `-rc.N` drops the suffix. Refused from a stable release.
+   - To go straight from one release to the next with no pre-release builds (for example 0.7.1 to 0.8.0), run `dev` and then `stable` with `--skip-feed` in the same PR.
+   - A refusal changes nothing. By hand, if ever needed: edit `VERSION` in `build-app.sh`.
+   - Without `--skip-feed` the tool also sets the entry for the new version's channel in `latest.json` (the old single-PR flow). Do not use that for a release: the feed would go live before the release page.
+2. **Build and publish.** `./build-app.sh && ./package-release.sh`, tag `v<version>` and publish the release with both assets and a checksum for each: `PTCGOLauncher-<version>-macos-arm64.zip` and `PTCGOLauncher-<version>-macos-arm64.pkg`, plus `<file>.sha256` for each (`package-release.sh` builds and verifies both and prints the `gh release create` command).
+   - The installer's Welcome screen (`tools/installer/resources/welcome.html`) says the launcher is currently a pre-release (beta) version and that the installer is unsigned. When the project leaves pre-release, or the installer is signed and notarized, update that text in the release PR.
+3. **Feed PR.** Once the release page exists, open a small PR: `swift run BumpVersion feed <version>` (add `--dry-run` to preview). It sets only that version's channel entry in `latest.json` and never touches `build-app.sh`. For a stable version it also removes the `rc` and `dev` entries that are not above it. It refuses a version that is not above the channel's current entry, and anything that is not a canonical `X.Y.Z`, `-dev.N` or `-rc.N` version. Merging this PR is what makes launchers show the update banner.
 
-`latest.json` is live on `main` the moment the PR merges, so until the release is published a launcher on an older version shows the banner and **View release** leads to a page that does not exist yet. Publish promptly after the merge.
+The repo check only requires that the entry for `VERSION`'s own channel is **not above** `VERSION`, so between steps 1 and 3 the feed may lag behind `VERSION`. A feed entry above `VERSION` fails the check.
 
 ## `latest.json` channels
 

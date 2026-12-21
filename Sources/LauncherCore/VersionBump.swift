@@ -25,6 +25,14 @@ public struct BumpPlan: Equatable, Sendable {
     public let feedChanges: [String]
 }
 
+/// The result of the feed-only step, computed without touching any file.
+public struct FeedPlan: Equatable, Sendable {
+    public let version: SemVer
+    /// The new text of `latest.json`.
+    public let feed: String
+    public let feedChanges: [String]
+}
+
 /// One `latest.json` channel entry as written in the file.
 public struct FeedEntry: Equatable, Sendable {
     public let version: String
@@ -100,6 +108,15 @@ public enum VersionBump {
         return .success(entries)
     }
 
+    /// The repo-file rule: the entry of `version`'s own channel is not above `version`. It may lag (the feed is updated after the
+    /// release is published) or be absent, but never name a release newer than the build. False when the feed cannot be read.
+    public static func feedIsNotAbove(version: SemVer, feed: String) -> Bool {
+        guard case .success(let entries) = parseFeed(feed) else { return false }
+        guard let entry = entries[UpdateChannel.of(version)] else { return true }
+        guard let listed = SemVer.parse(entry.version) else { return false }
+        return listed <= version
+    }
+
     private static func quoted(_ s: String) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: s, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
               let text = String(data: data, encoding: .utf8) else { return "\"\"" }
@@ -116,33 +133,69 @@ public enum VersionBump {
         return body.isEmpty ? "{}\n" : "{\n\(body)\n}\n"
     }
 
-    /// The whole bump: next version, the rewritten `VERSION` line and the rewritten `latest.json`.
-    public static func plan(script: String, feed: String, type: BumpType) -> Result<BumpPlan, BumpRefusal> {
-        guard let current = readVersion(script: script) else {
-            if case .failure(let r) = versionLine(script) { return .failure(r) }
-            return .failure(BumpRefusal(reason: "the VERSION in build-app.sh is not a canonical version like 1.2.3 or 1.2.3-rc.1"))
-        }
+    /// Sets the entry of `version`'s channel in the feed text. A stable version also drops the rc and dev entries that are not above it.
+    private static func setFeedEntry(_ version: SemVer, in feed: String) -> Result<(text: String, changes: [String]), BumpRefusal> {
         var entries: [UpdateChannel: FeedEntry]
         switch parseFeed(feed) {
         case .success(let e): entries = e
         case .failure(let r): return .failure(r)
+        }
+        let channel = UpdateChannel.of(version)
+        entries[channel] = FeedEntry(version: version.description, url: HelpLinks.repo + "/releases/tag/v" + version.description)
+        var changes = ["\(channel.rawValue) entry set to \(version)"]
+        if channel == .stable {
+            // A settled release supersedes pre-release entries that are not above it.
+            for stale in [UpdateChannel.rc, .dev] {
+                guard let e = entries[stale] else { continue }
+                if let v = SemVer.parse(e.version), v > version { continue }
+                entries[stale] = nil
+                changes.append("\(stale.rawValue) entry \(e.version) removed (not above \(version))")
+            }
+        }
+        return .success((render(entries), changes))
+    }
+
+    /// The feed-only step run after a release is published: the new `latest.json` text for `version` (canonical, like the file the tool writes).
+    /// Refused when `version` is not a canonical version or is not above the entry its channel already has.
+    public static func feedPlan(feed: String, version text: String) -> Result<FeedPlan, BumpRefusal> {
+        guard let version = SemVer.parse(text), version.description == text else {
+            return .failure(BumpRefusal(reason: "\"\(text)\" is not a canonical version like 1.2.3 or 1.2.3-rc.1"))
+        }
+        guard stage(version) != nil else {
+            return .failure(BumpRefusal(reason: "\(version) is not a stable, dev.N or rc.N version"))
+        }
+        if case .success(let entries) = parseFeed(feed), let current = entries[UpdateChannel.of(version)] {
+            guard let listed = SemVer.parse(current.version) else {
+                return .failure(BumpRefusal(reason: "latest.json: the \(UpdateChannel.of(version).rawValue) entry \"\(current.version)\" is not a version; fix it by hand"))
+            }
+            guard version > listed else {
+                return .failure(BumpRefusal(reason: "\(version) is not above the \(UpdateChannel.of(version).rawValue) entry \(listed) in latest.json"))
+            }
+        }
+        switch setFeedEntry(version, in: feed) {
+        case .success(let (newText, changes)): return .success(FeedPlan(version: version, feed: newText, feedChanges: changes))
+        case .failure(let r): return .failure(r)
+        }
+    }
+
+    /// The whole bump: next version, the rewritten `VERSION` line and the rewritten `latest.json`.
+    /// With `skipFeed` the feed is not read and `BumpPlan.feed` is the input text unchanged (see `feedPlan` for the later step).
+    public static func plan(script: String, feed: String, type: BumpType, skipFeed: Bool = false) -> Result<BumpPlan, BumpRefusal> {
+        guard let current = readVersion(script: script) else {
+            if case .failure(let r) = versionLine(script) { return .failure(r) }
+            return .failure(BumpRefusal(reason: "the VERSION in build-app.sh is not a canonical version like 1.2.3 or 1.2.3-rc.1"))
         }
         let new: SemVer
         switch next(from: current, type: type) {
         case .success(let v): new = v
         case .failure(let r): return .failure(r)
         }
-
-        let channel = UpdateChannel.of(new)
-        entries[channel] = FeedEntry(version: new.description, url: HelpLinks.repo + "/releases/tag/v" + new.description)
-        var changes = ["\(channel.rawValue) entry set to \(new)"]
-        if channel == .stable {
-            // A settled release supersedes pre-release entries that are not above it.
-            for stale in [UpdateChannel.rc, .dev] {
-                guard let e = entries[stale] else { continue }
-                if let v = SemVer.parse(e.version), v > new { continue }
-                entries[stale] = nil
-                changes.append("\(stale.rawValue) entry \(e.version) removed (not above \(new))")
+        var newFeed = feed
+        var changes: [String] = []
+        if !skipFeed {
+            switch setFeedEntry(new, in: feed) {
+            case .success(let (text, list)): newFeed = text; changes = list
+            case .failure(let r): return .failure(r)
             }
         }
 
@@ -150,21 +203,27 @@ public enum VersionBump {
         var lines = script.components(separatedBy: "\n")
         lines[index] = "VERSION=\"\(new)\""
         return .success(BumpPlan(oldVersion: current, newVersion: new, script: lines.joined(separator: "\n"),
-                                 feed: render(entries), tag: "v" + new.description, feedChanges: changes))
+                                 feed: newFeed, tag: "v" + new.description, feedChanges: changes))
     }
 }
 
-/// The command behind `swift run BumpVersion <dev|rc|stable> [--dry-run]`: reads and writes `build-app.sh` and `latest.json` in `directory`.
+/// The command behind `swift run BumpVersion`: reads and writes `build-app.sh` and `latest.json` in `directory`.
+/// `<dev|rc|stable>` bumps `build-app.sh` and, unless `--skip-feed`, `latest.json`. `feed <version>` updates only `latest.json`, after the release is published.
 /// Exit status: 0 done, 1 refused or failed (nothing changed), 2 usage.
 public enum BumpCommand {
-    public static let usage = "usage: swift run BumpVersion <dev|rc|stable> [--dry-run]"
+    public static let usage = """
+        usage: swift run BumpVersion <dev|rc|stable> [--skip-feed] [--dry-run]
+               swift run BumpVersion feed <version> [--dry-run]
+        """
 
     public static func run(arguments: [String], directory: String,
                            replace: (URL, URL) throws -> Void = { _ = try FileManager.default.replaceItemAt($0, withItemAt: $1) }) -> (status: Int32, output: String) {
+        if arguments.first == "feed" { return runFeed(arguments: Array(arguments.dropFirst()), directory: directory, replace: replace) }
         var type: BumpType?
-        var dryRun = false
+        var dryRun = false, skipFeed = false
         for arg in arguments {
             if arg == "--dry-run" { dryRun = true }
+            else if arg == "--skip-feed" { skipFeed = true }
             else if type == nil, let t = BumpType(rawValue: arg) { type = t }
             else { return (2, "unexpected argument \"\(arg)\"\n" + usage) }
         }
@@ -172,36 +231,84 @@ public enum BumpCommand {
 
         let scriptPath = directory + "/build-app.sh", feedPath = directory + "/latest.json"
         guard let script = try? String(contentsOfFile: scriptPath, encoding: .utf8) else { return (1, "error: cannot read \(scriptPath)") }
-        guard let feed = try? String(contentsOfFile: feedPath, encoding: .utf8) else { return (1, "error: cannot read \(feedPath)") }
+        // With --skip-feed the feed is not touched, so it is not even read.
+        var feed = ""
+        if !skipFeed {
+            guard let text = try? String(contentsOfFile: feedPath, encoding: .utf8) else { return (1, "error: cannot read \(feedPath)") }
+            feed = text
+        }
 
         let plan: BumpPlan
-        switch VersionBump.plan(script: script, feed: feed, type: type) {
+        switch VersionBump.plan(script: script, feed: feed, type: type, skipFeed: skipFeed) {
         case .success(let p): plan = p
         case .failure(let r): return (1, "refused: \(r.reason)")
         }
 
         var lines = ["build-app.sh: VERSION \(plan.oldVersion) -> \(plan.newVersion)"]
         lines += plan.feedChanges.map { "latest.json: " + $0 }
+        if skipFeed { lines.append("latest.json: not changed (--skip-feed); after the release is published run: swift run BumpVersion feed \(plan.newVersion)") }
         if dryRun {
             lines.append("dry run: nothing written")
-        } else if let failure = write(script: plan.script, to: scriptPath, original: script, feed: plan.feed, to: feedPath, replace: replace) {
+        } else if let failure = write(script: plan.script, to: scriptPath, original: script, feed: skipFeed ? nil : plan.feed, to: feedPath, replace: replace) {
             return (1, "error: \(failure)")
         }
         lines.append("tag: \(plan.tag)")
         return (0, lines.joined(separator: "\n"))
     }
 
-    /// Both new files go to temp files first, so a failure there changes nothing. Then each is swapped in; if the second swap fails the first is put back.
-    private static func write(script: String, to scriptPath: String, original: String, feed: String, to feedPath: String,
+    private static func runFeed(arguments: [String], directory: String, replace: (URL, URL) throws -> Void) -> (status: Int32, output: String) {
+        var version: String?
+        var dryRun = false
+        for arg in arguments {
+            if arg == "--dry-run" { dryRun = true }
+            else if version == nil, !arg.hasPrefix("-") { version = arg }
+            else { return (2, "unexpected argument \"\(arg)\"\n" + usage) }
+        }
+        guard let version else { return (2, usage) }
+
+        let feedPath = directory + "/latest.json"
+        guard let feed = try? String(contentsOfFile: feedPath, encoding: .utf8) else { return (1, "error: cannot read \(feedPath)") }
+        let plan: FeedPlan
+        switch VersionBump.feedPlan(feed: feed, version: version) {
+        case .success(let p): plan = p
+        case .failure(let r): return (1, "refused: \(r.reason)")
+        }
+        var lines = plan.feedChanges.map { "latest.json: " + $0 }
+        if dryRun {
+            lines.append("dry run: nothing written")
+        } else if let failure = writeFeed(plan.feed, to: feedPath, replace: replace) {
+            return (1, "error: \(failure)")
+        }
+        return (0, lines.joined(separator: "\n"))
+    }
+
+    /// The feed alone: a temp file next to it, permissions kept, then swapped in.
+    private static func writeFeed(_ feed: String, to feedPath: String, replace: (URL, URL) throws -> Void) -> String? {
+        let fm = FileManager.default
+        let tmp = feedPath + ".bump-tmp"
+        defer { try? fm.removeItem(atPath: tmp) }
+        do {
+            try feed.write(toFile: tmp, atomically: false, encoding: .utf8)
+            if let attrs = try? fm.attributesOfItem(atPath: feedPath), let mode = attrs[.posixPermissions] {
+                try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: tmp)
+            }
+        } catch { return "cannot write a temporary file next to latest.json, nothing changed (\(error.localizedDescription))" }
+        do { try replace(URL(fileURLWithPath: feedPath), URL(fileURLWithPath: tmp)) }
+        catch { return "cannot replace latest.json, nothing changed (\(error.localizedDescription))" }
+        return nil
+    }
+
+    /// Both new files (only the script with `--skip-feed`) go to temp files first, so a failure there changes nothing. Then each is swapped in; if the second swap fails the first is put back.
+    private static func write(script: String, to scriptPath: String, original: String, feed: String?, to feedPath: String,
                               replace: (URL, URL) throws -> Void) -> String? {
         let fm = FileManager.default
         let scriptTmp = scriptPath + ".bump-tmp", feedTmp = feedPath + ".bump-tmp"
         defer { try? fm.removeItem(atPath: scriptTmp); try? fm.removeItem(atPath: feedTmp) }
         do {
             try script.write(toFile: scriptTmp, atomically: false, encoding: .utf8)
-            try feed.write(toFile: feedTmp, atomically: false, encoding: .utf8)
+            try feed?.write(toFile: feedTmp, atomically: false, encoding: .utf8)
             // build-app.sh is executable: the replacement must keep the original's permissions.
-            for (tmp, original) in [(scriptTmp, scriptPath), (feedTmp, feedPath)] {
+            for (tmp, original) in [(scriptTmp, scriptPath)] + (feed == nil ? [] : [(feedTmp, feedPath)]) {
                 if let attrs = try? fm.attributesOfItem(atPath: original), let mode = attrs[.posixPermissions] {
                     try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: tmp)
                 }
@@ -210,6 +317,7 @@ public enum BumpCommand {
         do {
             try replace(URL(fileURLWithPath: scriptPath), URL(fileURLWithPath: scriptTmp))
         } catch { return "cannot replace build-app.sh, nothing changed (\(error.localizedDescription))" }
+        guard feed != nil else { return nil }
         do {
             try replace(URL(fileURLWithPath: feedPath), URL(fileURLWithPath: feedTmp))
         } catch {
