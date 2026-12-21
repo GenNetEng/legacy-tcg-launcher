@@ -118,9 +118,9 @@ func runReleaseFeedChecks() {
     let script = (try? String(contentsOfFile: "build-app.sh", encoding: .utf8)) ?? ""
     let appVersion = script.split(separator: "\n").first { $0.hasPrefix("VERSION=\"") }.flatMap { SemVer.parse(String($0.dropFirst(9).dropLast())) }
     let shipped = (try? Data(contentsOf: URL(fileURLWithPath: "latest.json"))) ?? Data()
-    // VERSION may be an rc or dev build: only the entry of VERSION's own channel has to equal it; the other channels name other releases.
-    check("latest.json in the repo: VERSION's own channel entry equals VERSION",
-          appVersion.flatMap { app in ReleaseFeed.release(in: shipped, channel: UpdateChannel.of(app)) }.map { $0.version } == appVersion)
+    // VERSION may be an rc or dev build: only the entry of VERSION's own channel counts. It may lag VERSION (the feed is updated after the release is published) but never be above it.
+    check("latest.json in the repo: VERSION's own channel entry is not above VERSION",
+          appVersion.map { VersionBump.feedIsNotAbove(version: $0, feed: String(decoding: shipped, as: UTF8.self)) } ?? false)
 }
 
 // MARK: item 3 checker

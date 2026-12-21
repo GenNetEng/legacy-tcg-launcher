@@ -188,6 +188,76 @@ func runBumpVersionChecks() {
 
     for d in [d1, d2, d3, d4, d5, d6, d7] { try? FileManager.default.removeItem(atPath: d) }
 
+    // MVP 0.13.0 items 7-8: the feed is updated after the release is published (--skip-feed, then `feed <version>`).
+    let f0 = bumpFeed([("stable", "0.12.0")])
+    let sk = setup(version: "0.12.0", feed: f0)
+    let skipDry = BumpCommand.run(arguments: ["dev", "--skip-feed", "--dry-run"], directory: sk)
+    check("skip-feed: dry run writes nothing", skipDry.status == 0 && files(sk) == (bumpScript("0.12.0"), f0), skipDry.output)
+    let skip = BumpCommand.run(arguments: ["dev", "--skip-feed"], directory: sk)
+    check("skip-feed: writes build-app.sh only, latest.json byte-identical",
+          skip.status == 0 && files(sk) == (bumpScript("0.13.0-dev.1"), f0)
+          && skip.output.split(separator: "\n").last == "tag: v0.13.0-dev.1", skip.output)
+    let skBad = setup(version: "0.13.0-rc.1", feed: "{not json")
+    let skStable = BumpCommand.run(arguments: ["--skip-feed", "stable"], directory: skBad)
+    check("skip-feed: latest.json is not read, so even a broken one is left alone",
+          skStable.status == 0 && files(skBad) == (bumpScript("0.13.0"), "{not json"), skStable.output)
+
+    let fd = setup(version: "0.13.0", feed: f0)
+    let feedDry = BumpCommand.run(arguments: ["feed", "0.13.0", "--dry-run"], directory: fd)
+    check("feed: dry run writes nothing", feedDry.status == 0 && files(fd) == (bumpScript("0.13.0"), f0), feedDry.output)
+    let feedRun = BumpCommand.run(arguments: ["feed", "0.13.0"], directory: fd)
+    check("feed: 0.13.0 from stable 0.12.0 sets stable, canonical byte for byte, build-app.sh untouched",
+          feedRun.status == 0 && files(fd) == (bumpScript("0.13.0"), bumpFeed([("stable", "0.13.0")])), feedRun.output)
+
+    func feedResult(_ version: String, _ entries: [(channel: String, version: String)]) -> (status: Int32, feed: String?, script: String?) {
+        let d = setup(version: "9.9.9", feed: bumpFeed(entries))
+        defer { try? FileManager.default.removeItem(atPath: d) }
+        let r = BumpCommand.run(arguments: ["feed", version], directory: d)
+        return (r.status, read(d + "/latest.json"), read(d + "/build-app.sh"))
+    }
+    let devFeed = feedResult("0.14.0-dev.1", [("stable", "0.12.0"), ("dev", "0.13.0-dev.1")])
+    check("feed: a dev version sets only the dev entry",
+          devFeed.status == 0 && devFeed.feed == bumpFeed([("stable", "0.12.0"), ("dev", "0.14.0-dev.1")]), devFeed.feed ?? "nil")
+    let rcFeed = feedResult("0.14.0-rc.1", [("stable", "0.12.0"), ("dev", "0.14.0-dev.3")])
+    check("feed: an rc version sets only the rc entry",
+          rcFeed.status == 0 && rcFeed.feed == bumpFeed([("stable", "0.12.0"), ("rc", "0.14.0-rc.1"), ("dev", "0.14.0-dev.3")]), rcFeed.feed ?? "nil")
+    let stFeed = feedResult("0.13.0", [("stable", "0.12.0"), ("rc", "0.13.0-rc.1"), ("dev", "0.14.0-dev.1")])
+    check("feed: a stable version drops rc and dev entries not above it, keeps one above",
+          stFeed.status == 0 && stFeed.feed == bumpFeed([("stable", "0.13.0"), ("dev", "0.14.0-dev.1")]), stFeed.feed ?? "nil")
+    check("feed: build-app.sh is never written", devFeed.script == bumpScript("9.9.9") && stFeed.script == bumpScript("9.9.9"))
+
+    let refuseFeeds = [("0.12.0", "equal to the current entry"), ("0.11.0", "below the current entry"), ("banana", "not a version"),
+                       ("v0.13.0", "leading v"), ("0.13", "two parts"), ("0.13.0-alpha.1", "unsupported pre-release")]
+    for (version, why) in refuseFeeds {
+        let d = setup(version: "0.13.0", feed: f0)
+        let r = BumpCommand.run(arguments: ["feed", version], directory: d)
+        check("feed: \(why) (\(version)) refused, nothing written", r.status == 1 && r.output.hasPrefix("refused") && files(d) == (bumpScript("0.13.0"), f0), r.output)
+        try? FileManager.default.removeItem(atPath: d)
+    }
+    let fBad = setup(version: "0.13.0", feed: "{not json")
+    check("feed: malformed latest.json refused, nothing written",
+          BumpCommand.run(arguments: ["feed", "0.13.0"], directory: fBad).status == 1 && files(fBad) == (bumpScript("0.13.0"), "{not json"))
+    check("feed: missing version, extra arguments and misplaced flags are usage errors (exit 2)",
+          BumpCommand.run(arguments: ["feed"], directory: fd).status == 2
+          && BumpCommand.run(arguments: ["feed", "0.14.0", "0.15.0"], directory: fd).status == 2
+          && BumpCommand.run(arguments: ["feed", "0.14.0", "--skip-feed"], directory: fd).status == 2
+          && BumpCommand.run(arguments: ["dev", "feed"], directory: fd).status == 2
+          && files(fd) == (bumpScript("0.13.0"), bumpFeed([("stable", "0.13.0")])))
+    check("feed: usage text names feed and --skip-feed",
+          BumpCommand.run(arguments: [], directory: fd).output.contains("feed <version>") && BumpCommand.usage.contains("--skip-feed"))
+    for d in [sk, skBad, fd, fBad] { try? FileManager.default.removeItem(atPath: d) }
+
+    // Item 8: the repo check allows a feed that lags VERSION (release not yet published) but never one that is ahead.
+    func lagOK(_ version: String, _ entries: [(channel: String, version: String)]) -> Bool {
+        guard let v = SemVer.parse(version) else { return false }
+        return VersionBump.feedIsNotAbove(version: v, feed: bumpFeed(entries))
+    }
+    check("repo check: a feed entry below VERSION passes", lagOK("0.13.0", [("stable", "0.12.0")]) && lagOK("0.13.0-dev.2", [("stable", "0.12.0"), ("dev", "0.13.0-dev.1")]))
+    check("repo check: a feed entry equal to VERSION passes", lagOK("0.13.0", [("stable", "0.13.0")]) && lagOK("0.13.0-rc.1", [("stable", "0.12.0"), ("rc", "0.13.0-rc.1")]))
+    check("repo check: a feed entry above VERSION fails", !lagOK("0.13.0", [("stable", "0.14.0")]) && !lagOK("0.13.0-dev.1", [("stable", "0.12.0"), ("dev", "0.13.0-dev.2")]))
+    check("repo check: only VERSION's own channel counts", lagOK("0.13.0-dev.1", [("stable", "0.12.0"), ("rc", "0.20.0-rc.1")]))
+    check("repo check: an unparsable or unreadable feed fails", !lagOK("0.13.0", [("stable", "banana")]) && !(SemVer.parse("0.13.0").map { VersionBump.feedIsNotAbove(version: $0, feed: "{not json") } ?? true))
+
     // 18 + the shipped files: the repo's own files must be bumpable, and the docs name the tool.
     let shippedScript = read("build-app.sh") ?? ""
     let shippedFeed = read("latest.json") ?? ""
@@ -196,4 +266,6 @@ func runBumpVersionChecks() {
     let releasing = read("docs/releasing.md") ?? ""
     check("docs: releasing.md names the bump tool and no longer says a script is planned",
           releasing.contains("swift run BumpVersion") && !releasing.contains("is planned"))
+    check("docs: releasing.md names --skip-feed and BumpVersion feed, and drops the publish-promptly warning",
+          releasing.contains("--skip-feed") && releasing.contains("BumpVersion feed") && !releasing.contains("Publish promptly"))
 }
