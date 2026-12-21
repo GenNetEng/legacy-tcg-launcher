@@ -19,6 +19,8 @@ public enum ProfileStoreError: Error, Equatable, Sendable {
 public struct ProfileStore: Sendable {
     public let directory: URL
     public init(directory: URL) { self.directory = directory }
+    /// Test seam (#71): returns true to make `save` fail after the temp file is written, before the rename.
+    package var writeFailure: (@Sendable () -> Bool)?
 
     private var fileURL: URL { directory.appendingPathComponent("profiles.json") }
 
@@ -137,6 +139,7 @@ public struct ProfileStore: Sendable {
             }
         }
         ok = ok && fsync(fd) == 0
+        if ok, writeFailure?() == true { ok = false }
         ok = (close(fd) == 0) && ok
         guard ok, rename(temp, fileURL.path) == 0 else {
             unlink(temp)
