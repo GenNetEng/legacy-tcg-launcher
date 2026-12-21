@@ -4,6 +4,7 @@ A release has three steps, in this order, so `latest.json` never names a release
 
 1. **Release PR.** Run `swift run BumpVersion <dev|rc|stable> --skip-feed` from the repository root. It sets `VERSION` in `build-app.sh` only, leaves `latest.json` untouched, and prints the tag to create (add `--dry-run` to see the change without writing). Then update `CHANGELOG.md`. Merge the PR.
    - `dev`: from `X.Y.Z-dev.N` gives `-dev.(N+1)`; from a stable `X.Y.Z` it starts the next MVP at `X.(Y+1).0-dev.1`. Refused from an rc (a dev would sort below it).
+   - `dev --major`: from a stable `X.Y.Z` starts the next major version at `(X+1).0.0-dev.1` (for example 0.13.0 to 1.0.0-dev.1). Refused from a pre-release; `--major` goes with `dev` only. Then `rc` and `stable` work as below.
    - `rc`: from `-dev.N` gives `-rc.1`; from `-rc.N` gives `-rc.(N+1)`. Refused from a stable release.
    - `stable`: from `-dev.N` or `-rc.N` drops the suffix. Refused from a stable release.
    - To go straight from one release to the next with no pre-release builds (for example 0.7.1 to 0.8.0), run `dev` and then `stable` with `--skip-feed` in the same PR.
