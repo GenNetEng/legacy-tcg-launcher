@@ -155,9 +155,12 @@ func runModelStatusChecks() async {
         let first = await until { prober.calls.count == 2 }
         check("launch probe: active probes every profile once and sets no timer", first && sleeper.pending == 0 && sleeper.durations.isEmpty,
               "calls \(prober.calls) sleeps \(sleeper.durations)")
-        await m.launchProbeTaskForChecks?.value // the first run is done: nothing left to race with
+        let firstTask = await MainActor.run { m.launchProbeTaskForChecks }
+        await firstTask?.value // the first run is done: nothing left to race with
         await MainActor.run { m.setActive(false); m.setActive(true); m.setActive(true) }
+        let sameTask = await MainActor.run { m.launchProbeTaskForChecks == firstTask }
         await m.launchProbeTaskForChecks?.value
+        check("launch probe: going inactive and active again starts no new probe task", sameTask && firstTask != nil)
         check("launch probe: going inactive and active again probes nothing", prober.calls.count == 2, "calls \(prober.calls.count)")
         await m.manualRefresh()
         check("launch probe: Refresh probes every profile again", prober.calls.count == 4, "calls \(prober.calls.count)")
