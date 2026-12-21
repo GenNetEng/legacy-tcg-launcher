@@ -128,10 +128,12 @@ public struct ServerProbe: Sendable, ServerProbing {
 
     private static let loopbackHosts: Set<String> = ["127.0.0.1", "localhost", "::1", "[::1]"]
 
-    private static let fileExtensions: Set<String> = ["json", "txt", "html", "htm", "xml"]
+    private static let fileExtensions: Set<String> = ["json", "txt", "html", "htm", "xml", "php", "yaml", "yml", "js", "cgi", "asp", "aspx", "jsp", "py"]
 
     /// A last segment is a file only when it ends in a known file extension; "/spirit.v2" is a directory.
+    /// One trailing dot ("version.json.") is ignored.
     private static func looksLikeFile(_ segment: String) -> Bool {
+        let segment = segment.hasSuffix(".") ? String(segment.dropLast()) : segment
         guard let dot = segment.lastIndex(of: ".") else { return false }
         return fileExtensions.contains(segment[segment.index(after: dot)...].lowercased())
     }

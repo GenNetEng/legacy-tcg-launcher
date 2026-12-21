@@ -1,5 +1,6 @@
 import Foundation
 import LauncherCore
+import Observation
 
 private let readyBody = #"{"status":"ok","ready":true}"#
 private let urlA = "http://127.0.0.1:8001/"
@@ -56,7 +57,21 @@ private func runAllowedBaseChecks() async {
         ("http://127.0.0.1:8000/spirit.v2", "http://127.0.0.1:8000/spirit.v2/health"), // #58: dotted directory, no extension
         ("http://127.0.0.1:8000/a/index.html", "http://127.0.0.1:8000/a/health"),
         ("http://127.0.0.1:8000/a/VERSION.JSON", "http://127.0.0.1:8000/a/health"), // extension match ignores case
-        ("http://127.0.0.1:8000/version.json.", "http://127.0.0.1:8000/version.json./health"), // trailing dot: no extension, so a directory
+        // #160 (tests 10 to 12): the known list grows, a trailing dot is dropped, dotted directories stay directories.
+        ("http://127.0.0.1:8000/index.php", "http://127.0.0.1:8000/health"),
+        ("http://127.0.0.1:8000/a/version.yaml", "http://127.0.0.1:8000/a/health"),
+        ("http://127.0.0.1:8000/a/version.yml", "http://127.0.0.1:8000/a/health"),
+        ("http://127.0.0.1:8000/app.js", "http://127.0.0.1:8000/health"),
+        ("http://127.0.0.1:8000/x.cgi", "http://127.0.0.1:8000/health"),
+        ("http://127.0.0.1:8000/x.asp", "http://127.0.0.1:8000/health"),
+        ("http://127.0.0.1:8000/x.aspx", "http://127.0.0.1:8000/health"),
+        ("http://127.0.0.1:8000/x.jsp", "http://127.0.0.1:8000/health"),
+        ("http://127.0.0.1:8000/x.py", "http://127.0.0.1:8000/health"),
+        ("http://127.0.0.1:8000/INDEX.PHP", "http://127.0.0.1:8000/health"),
+        ("http://127.0.0.1:8000/version.json.", "http://127.0.0.1:8000/health"),
+        ("http://127.0.0.1:8000/a/version.json.", "http://127.0.0.1:8000/a/health"),
+        ("http://127.0.0.1:8000/app.v1.2", "http://127.0.0.1:8000/app.v1.2/health"),
+        ("http://127.0.0.1:8000/api/", "http://127.0.0.1:8000/api/health"),
     ]
     for (input, expected) in cases {
         let got = await requestedHealth(input)
@@ -167,4 +182,51 @@ private func runModelFollowUpChecks() async {
         let idle = await MainActor.run { r.m.isRefreshing }
         check("manual-cancel: isRefreshing is false when all runs end", !idle)
     } catch { check("manual-cancel: setup", false, "\(error)") }
+
+    // #161 (test 17): a view-style observer of isRefreshing is told when a run is cancelled.
+    do {
+        let r = try await MainActor.run { try rig() }
+        r.prober.hold(urlA)
+        let t1 = Task { await r.m.refreshStatuses() }
+        check("observe-cancel: refresh in flight", await until { r.prober.count(urlA) == 1 })
+        let notified = ObservedFlag()
+        await MainActor.run {
+            withObservationTracking { _ = r.m.isRefreshing } onChange: { notified.set() }
+        }
+        check("observe-cancel: not notified before the cancel", !notified.value)
+        t1.cancel()
+        check("observe-cancel: observer of isRefreshing is notified on cancel", await until { notified.value })
+        r.prober.release(urlA)
+        await t1.value
+    } catch { check("observe-cancel: setup", false, "\(error)") }
+
+    // #56 (test 16): a re-edit cancels the old probe; the old probe must not clear the new probe's checking mark.
+    do {
+        let r = try await MainActor.run { try rig() }
+        r.prober.hold(urlA); r.prober.hold(urlNew)
+        await MainActor.run {
+            r.m.beginEditing(); r.m.updateDraft { $0.config = cfg(urlNew) }; _ = r.m.commitEdit()
+        }
+        check("edit-cancel: first edit probe in flight", await until { r.prober.count(urlNew) == 1 })
+        await MainActor.run {
+            r.m.beginEditing(); r.m.updateDraft { $0.config = cfg(urlA) }; _ = r.m.commitEdit()
+        }
+        let baseA = r.prober.count(urlA)
+        check("edit-cancel: second edit probe in flight", await until { r.prober.count(urlA) > baseA })
+        r.prober.releaseOne(urlNew) // the cancelled probe returns now
+        try? await Task.sleep(for: .milliseconds(50))
+        let st = await MainActor.run { r.m.statuses[r.a]?.state }
+        check("edit-cancel: cancelled probe leaves the new probe's checking mark", st == .checking, "got \(String(describing: st))")
+        r.prober.release(urlA)
+        await r.m.waitForProbes()
+        let end = await MainActor.run { r.m.statuses[r.a]?.state }
+        check("edit-cancel: the new result lands", end == .online, "got \(String(describing: end))")
+        r.prober.release(urlNew)
+    } catch { check("edit-cancel: setup", false, "\(error)") }
+}
+
+private final class ObservedFlag: @unchecked Sendable {
+    private let lock = NSLock(); private var v = false
+    func set() { lock.withLock { v = true } }
+    var value: Bool { lock.withLock { v } }
 }
