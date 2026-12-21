@@ -156,13 +156,17 @@ public enum VersionBump {
     }
 
     /// The feed-only step run after a release is published: the new `latest.json` text for `version` (canonical, like the file the tool writes).
-    /// Refused when `version` is not a canonical version or is not above the entry its channel already has.
-    public static func feedPlan(feed: String, version text: String) -> Result<FeedPlan, BumpRefusal> {
+    /// Refused when `version` is not a canonical version, is not above the entry its channel already has, or (when `appVersion`, the
+    /// `VERSION` in build-app.sh, is given) is above `appVersion`: the release PR has to merge first.
+    public static func feedPlan(feed: String, version text: String, appVersion: SemVer? = nil) -> Result<FeedPlan, BumpRefusal> {
         guard let version = SemVer.parse(text), version.description == text else {
             return .failure(BumpRefusal(reason: "\"\(text)\" is not a canonical version like 1.2.3 or 1.2.3-rc.1"))
         }
         guard stage(version) != nil else {
             return .failure(BumpRefusal(reason: "\(version) is not a stable, dev.N or rc.N version"))
+        }
+        if let appVersion, version > appVersion {
+            return .failure(BumpRefusal(reason: "\(version) is above VERSION \(appVersion) in build-app.sh: merge the release PR first"))
         }
         if case .success(let entries) = parseFeed(feed), let current = entries[UpdateChannel.of(version)] {
             guard let listed = SemVer.parse(current.version) else {
@@ -268,8 +272,16 @@ public enum BumpCommand {
 
         let feedPath = directory + "/latest.json"
         guard let feed = try? String(contentsOfFile: feedPath, encoding: .utf8) else { return (1, "error: cannot read \(feedPath)") }
+        // The release PR's VERSION bounds the feed. No build-app.sh to read: skip the comparison; one that cannot be parsed: refuse.
+        var appVersion: SemVer?
+        if let script = try? String(contentsOfFile: directory + "/build-app.sh", encoding: .utf8) {
+            guard let v = VersionBump.readVersion(script: script) else {
+                return (1, "refused: the VERSION in build-app.sh is not a canonical version, so \(version) cannot be compared with it")
+            }
+            appVersion = v
+        }
         let plan: FeedPlan
-        switch VersionBump.feedPlan(feed: feed, version: version) {
+        switch VersionBump.feedPlan(feed: feed, version: version, appVersion: appVersion) {
         case .success(let p): plan = p
         case .failure(let r): return (1, "refused: \(r.reason)")
         }

@@ -247,6 +247,55 @@ func runBumpVersionChecks() {
           BumpCommand.run(arguments: [], directory: fd).output.contains("feed <version>") && BumpCommand.usage.contains("--skip-feed"))
     for d in [sk, skBad, fd, fBad] { try? FileManager.default.removeItem(atPath: d) }
 
+    // PR 5 (#195): failure and cleanup paths of the feed-only and skip-feed writes.
+    struct FeedSwapFailed: Error {}
+    let g1 = setup(version: "0.13.0", feed: f0)
+    let swapFail = BumpCommand.run(arguments: ["feed", "0.13.0"], directory: g1) { _, _ in throw FeedSwapFailed() }
+    check("feed: a failed swap exits 1, says nothing changed, leaves latest.json and no temp file",
+          swapFail.status == 1 && swapFail.output.contains("nothing changed") && files(g1) == (bumpScript("0.13.0"), f0)
+          && !FileManager.default.fileExists(atPath: g1 + "/latest.json.bump-tmp"), swapFail.output)
+    for mode in [0o644, 0o600] {
+        let g = setup(version: "0.13.0", feed: f0)
+        try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: g + "/latest.json")
+        let ran = BumpCommand.run(arguments: ["feed", "0.13.0"], directory: g)
+        let after = (try? FileManager.default.attributesOfItem(atPath: g + "/latest.json"))?[.posixPermissions] as? Int
+        check("feed: latest.json keeps its permissions (\(String(mode, radix: 8)))", ran.status == 0 && after == mode, "mode \(String(describing: after))")
+        try? FileManager.default.removeItem(atPath: g)
+    }
+    let g2 = setup(version: "0.12.0", feed: f0)
+    _ = BumpCommand.run(arguments: ["dev", "--skip-feed"], directory: g2)
+    let left = ((try? FileManager.default.contentsOfDirectory(atPath: g2)) ?? []).filter { $0.hasSuffix(".bump-tmp") }
+    check("skip-feed: no temp file is left after a write", left.isEmpty && files(g2).0 == bumpScript("0.13.0-dev.1"), "\(left)")
+    let g3 = setup(version: "0.13.0", feed: f0)
+    check("feed: --dry-run alone and an unknown flag are usage errors (exit 2), nothing written",
+          BumpCommand.run(arguments: ["feed", "--dry-run"], directory: g3).status == 2
+          && BumpCommand.run(arguments: ["feed", "-x"], directory: g3).status == 2
+          && BumpCommand.run(arguments: ["feed", "0.13.0", "-x"], directory: g3).status == 2
+          && files(g3) == (bumpScript("0.13.0"), f0))
+    for d in [g1, g2, g3] { try? FileManager.default.removeItem(atPath: d) }
+
+    // PR 5 (#196): feed refuses a version above VERSION in build-app.sh (the release PR must merge first).
+    func feedAgainst(_ appVersion: String?, _ version: String) -> (status: Int32, output: String, feed: String?) {
+        let d = setup(version: appVersion ?? "0.0.0", feed: f0)
+        if appVersion == nil { try? FileManager.default.removeItem(atPath: d + "/build-app.sh") }
+        defer { try? FileManager.default.removeItem(atPath: d) }
+        let r = BumpCommand.run(arguments: ["feed", version], directory: d)
+        return (r.status, r.output, read(d + "/latest.json"))
+    }
+    let above = feedAgainst("0.13.0", "0.14.0")
+    check("feed: a version above VERSION is refused, nothing written",
+          above.status == 1 && above.output.hasPrefix("refused") && above.output.contains("VERSION") && above.feed == f0, above.output)
+    let aboveDev = feedAgainst("0.13.0-dev.1", "0.13.0-dev.2")
+    check("feed: a pre-release above VERSION is refused too", aboveDev.status == 1 && aboveDev.feed == f0, aboveDev.output)
+    let below = feedAgainst("0.13.0", "0.12.1")
+    check("feed: a version below VERSION is written (the feed may lag)", below.status == 0 && below.feed == bumpFeed([("stable", "0.12.1")]), below.output)
+    let equal = feedAgainst("0.13.0", "0.13.0")
+    check("feed: a version equal to VERSION is written", equal.status == 0 && equal.feed == bumpFeed([("stable", "0.13.0")]), equal.output)
+    let noScript = feedAgainst(nil, "0.13.0")
+    check("feed: an unreadable build-app.sh skips the VERSION comparison", noScript.status == 0 && noScript.feed == bumpFeed([("stable", "0.13.0")]), noScript.output)
+    let badScript = feedAgainst("banana", "0.13.0")
+    check("feed: an unparsable VERSION refuses (cannot compare), nothing written", badScript.status == 1 && badScript.feed == f0, badScript.output)
+
     // Item 8: the repo check allows a feed that lags VERSION (release not yet published) but never one that is ahead.
     func lagOK(_ version: String, _ entries: [(channel: String, version: String)]) -> Bool {
         guard let v = SemVer.parse(version) else { return false }
