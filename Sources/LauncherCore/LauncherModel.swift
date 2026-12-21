@@ -403,11 +403,16 @@ public final class LauncherModel {
         do { try store.update(renamed); profiles[i] = renamed; revalidate() } catch { report(error) }
     }
 
-    private func probeOne(_ id: UUID) async {
+    private func probeOne(_ id: UUID, token: UUID) async {
         guard !unsaved.contains(id), let p = profiles.first(where: { $0.id == id }), let key = Self.key(p) else { return }
         if statuses[id] == nil { statuses[id] = ServerStatus(state: .checking) }
         let status = await prober.probe(versionURL: key.versionURL, hostname: key.hostname)
-        guard !Task.isCancelled else { if statuses[id]?.state == .checking { statuses[id] = nil }; return }
+        guard !Task.isCancelled else {
+            // A newer probe for this profile (re-edit) owns the checking mark now; only clear it when none does.
+            let newer = probeTokens[id].map { $0 != token } ?? false
+            if !newer, statuses[id]?.state == .checking { statuses[id] = nil }
+            return
+        }
         apply(status, to: id, key: key)
     }
 
@@ -476,7 +481,7 @@ public final class LauncherModel {
         let token = UUID()
         probeTokens[id] = token
         probeTasks[id] = Task { [weak self] in
-            await self?.probeOne(id)
+            await self?.probeOne(id, token: token)
             self?.finishProbe(id, token)
         }
     }

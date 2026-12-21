@@ -46,6 +46,14 @@ final class LoopbackServer: @unchecked Sendable {
                         }
                     }
                     reply = nil
+                case let p where p.hasPrefix("/exact/") || p.hasPrefix("/over/") || p.hasPrefix("/undecl/"):
+                    // #52: health bodies of exactly cap, cap+1 declared, cap+1 undeclared; everything else is a plain 404.
+                    guard p.hasSuffix("/health") else { reply = Self.http(404, body: Data()); break }
+                    let json = Data(#"{"status":"ok","ready":true}"#.utf8)
+                    func padded(_ n: Int) -> Data { json + Data(repeating: 0x20, count: n - json.count) }
+                    if p.hasPrefix("/exact/") { reply = Self.http(200, body: padded(ServerProbe.maxBytes)) }
+                    else if p.hasPrefix("/over/") { reply = Self.http(200, body: padded(ServerProbe.maxBytes + 1)) }
+                    else { reply = Data("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".utf8) + padded(ServerProbe.maxBytes + 1) }
                 default: reply = nil // never answers: exercises the timeout
                 }
                 if let reply { conn.send(content: reply, completion: .contentProcessed { _ in conn.cancel() }) }
@@ -142,12 +150,63 @@ func runNetworkTransportChecks() async {
     check("transport: TCP closed port -> false", await t.tcpConnect(host: "127.0.0.1", port: 1, timeout: 2) == false)
     check("transport: TCP empty host -> false", await t.tcpConnect(host: "", port: 39389, timeout: 1) == false)
 
-    // End to end through ServerProbe with the real transport.
+    // #52 (tests 13, 14): the cap holds through the probe with the real transport, declared or not.
+    if let s3 = LoopbackServer(), await s3.start() {
+        let probe = ServerProbe(transport: t)
+        let b3 = "http://127.0.0.1:\(s3.port)"
+        let exact = await probe.probe(versionURL: "\(b3)/exact/", hostname: "127.0.0.1")
+        check("cap: a health body of exactly the cap is accepted", exact.state == .online || exact.state == .partial, "got \(exact)")
+        let over = await probe.probe(versionURL: "\(b3)/over/", hostname: "127.0.0.1")
+        check("cap: a declared cap+1 body is not valid", over.state == .offline && over.reason == "response too large", "got \(over)")
+        let undecl = await probe.probe(versionURL: "\(b3)/undecl/", hostname: "127.0.0.1")
+        check("cap: an undeclared cap+1 body is not valid", undecl.state == .offline && undecl.reason == "response too large", "got \(undecl)")
+        s3.stop()
+    }
+
+    // #51 (test 15): the game port is a listener this check opens, so the result never depends on the machine.
     if let s2 = LoopbackServer(), await s2.start() {
-        let status = await ServerProbe(transport: t).probe(versionURL: "http://127.0.0.1:\(s2.port)/", hostname: "127.0.0.1")
-        // Game port 39389 is whatever the machine has (the Docker test server may be up), so accept either.
-        check("probe+transport: health ok -> online or partial, latency set",
-              (status.state == .online || status.state == .partial) && status.latencyMs != nil, "got \(status)")
+        let probe = ServerProbe(transport: t)
+        let url = "http://127.0.0.1:\(s2.port)/"
+        if let gate = GamePortListener(), await gate.start() {
+            let up = await probe.probe(versionURL: url, hostname: "127.0.0.1")
+            check("probe+transport: health ok and game port open -> online, latency set", up.state == .online && up.latencyMs != nil, "got \(up)")
+            gate.stop()
+            // Cancelling a listener is asynchronous: wait until the port really refuses.
+            _ = await until { await t.tcpConnect(host: "127.0.0.1", port: ServerProbe.gamePort, timeout: 1) == false }
+            let down = await probe.probe(versionURL: url, hostname: "127.0.0.1")
+            check("probe+transport: health ok and game port closed -> partial", down.state == .partial, "got \(down)")
+        } else {
+            print("SKIP  probe+transport: game port \(ServerProbe.gamePort) is already in use on this machine")
+        }
         s2.stop()
     }
+}
+
+/// Listens on the real game port 39389 (loopback checks only); nil or `start() == false` when the port is taken.
+final class GamePortListener: @unchecked Sendable {
+    private let listener: NWListener
+    init?() {
+        guard let port = NWEndpoint.Port(rawValue: UInt16(ServerProbe.gamePort)),
+              let l = try? NWListener(using: .tcp, on: port) else { return nil }
+        listener = l
+    }
+    func start() async -> Bool {
+        listener.newConnectionHandler = { $0.cancel() }
+        return await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            let lock = NSLock(); nonisolated(unsafe) var done = false
+            let finish: @Sendable (Bool) -> Void = { ok in
+                let first = lock.withLock { () -> Bool in if done { return false }; done = true; return true }
+                if first { cont.resume(returning: ok) }
+            }
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready: finish(true)
+                case .failed, .cancelled: finish(false)
+                default: break
+                }
+            }
+            listener.start(queue: DispatchQueue(label: "gameport.listener"))
+        }
+    }
+    func stop() { listener.cancel() }
 }
