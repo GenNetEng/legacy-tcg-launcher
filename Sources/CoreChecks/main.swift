@@ -272,10 +272,15 @@ do {
     // permission denied maps to appManagementDenied
     let r4 = try BundleLocator.validate(makeFakeBundle())
     let r4dir = r4.cfgURL.deletingLastPathComponent()
-    chmod(r4dir.path, 0o555)
-    expectWriterError("writer: permission denied mapped", .appManagementDenied) { try CfgWriter(bundle: r4, isGameRunning: { false }).apply(profile) }
-    chmod(r4dir.path, 0o755)
-    check("writer: denied leaves cfg untouched", (try? String(contentsOf: r4.cfgURL, encoding: .utf8)) == spirit)
+    if geteuid() == 0 {
+        print("SKIP  writer: permission denied mapped (running as root, directory permissions do not apply)")
+    } else {
+        chmod(r4dir.path, 0o555)
+        expectWriterError("writer: permission denied mapped", .appManagementDenied) { try CfgWriter(bundle: r4, isGameRunning: { false }).apply(profile) }
+        chmod(r4dir.path, 0o755)
+        check("writer: denied leaves cfg untouched", (try? String(contentsOf: r4.cfgURL, encoding: .utf8)) == spirit)
+        check("writer: denied leaves no temp file", ((try? fm.contentsOfDirectory(atPath: r4dir.path)) ?? ["x.tmp"]).allSatisfy { !$0.hasSuffix(".tmp") })
+    }
 } catch { check("bundle/writer: setup", false, "\(error)") }
 
 // MARK: GameLauncher
@@ -521,6 +526,7 @@ runClientPatchStatusChecks()
 await runUpdateCheckChecks()
 runBumpVersionChecks()
 runZipReaderChecks()
+do { try runCfgWriterHardeningChecks() } catch { check("writer hardening: setup", false, "\(error)") }
 runRealZipChecks()
 await runRealBundleChecks()
 
