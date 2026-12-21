@@ -7,7 +7,12 @@ public final class LauncherModel {
     public private(set) var profiles: [Profile] = []
     public private(set) var selectedID: UUID?
     public private(set) var issues: [ProfileField: FieldIssue] = [:]
-    public private(set) var status = StatusMessages.idle
+    public private(set) var status = StatusMessages.idle {
+        // Any assignment other than `setBundleStatus` means the current text no longer comes from a bundle error (#60).
+        didSet { statusIsBundleError = false }
+    }
+    /// True while `status` is the message for `bundleError`. Typed, so no text matching decides what gets cleared.
+    private var statusIsBundleError = false
     public private(set) var banner: String?
     public private(set) var bundle: GameBundle?
     public private(set) var bundleError: BundleError?
@@ -59,6 +64,9 @@ public final class LauncherModel {
     private var inFlightUpdate: Task<UpdateResult, Never>?
     /// The one automatic probe of every profile, done the first time the window is active. No timer.
     private var launchProbeTask: Task<Void, Never>?
+    /// Test seams (#53, #60): the launch probe task, and a way to set an arbitrary status.
+    package var launchProbeTaskForChecks: Task<Void, Never>? { launchProbeTask }
+    package func setErrorStatusForChecks(_ text: String) { status = Status(text: text, kind: .error) }
     private var probeTasks: [UUID: Task<Void, Never>] = [:]
     private var probeTokens: [UUID: UUID] = [:]
     /// False while the window is inactive; edit-triggered probes wait until it is active again.
@@ -505,16 +513,20 @@ public final class LauncherModel {
         installedBuild = bundle.flatMap { ClientVersion.installedBuild(bundle: $0.root) }
     }
 
+    private func setBundleStatus(_ e: BundleError) {
+        status = StatusMessages.bundle(e)
+        statusIsBundleError = true
+    }
+
     private func applyBundle() {
         defer { readInstalledBuild() }
         do {
             bundle = try BundleLocator.validate(bundleURL); bundleError = nil
-            if status.kind == .error, status.text.hasPrefix("Bundle") || status.text.hasPrefix("Not a PTCGO")
-                || status.text.hasPrefix("cake.cfg") || status.text.hasPrefix("No executable") { status = StatusMessages.idle }
+            if statusIsBundleError { status = StatusMessages.idle }
             refreshRunning()
         } catch let e as BundleError {
-            bundle = nil; bundleError = e; gameRunning = false; status = StatusMessages.bundle(e)
-        } catch { bundle = nil; bundleError = .notFound; status = StatusMessages.bundle(.notFound) }
+            bundle = nil; bundleError = e; gameRunning = false; setBundleStatus(e)
+        } catch { bundle = nil; bundleError = .notFound; setBundleStatus(.notFound) }
     }
 
     // MARK: edit session
@@ -704,7 +716,7 @@ public final class LauncherModel {
         if let blocker = playBlocker {
             switch blocker {
             case .gameRunning: status = StatusMessages.gameRunning
-            case .noBundle: if let e = bundleError { status = StatusMessages.bundle(e) }
+            case .noBundle: if let e = bundleError { setBundleStatus(e) }
             case .invalidProfile: status = Status(text: "Fix the highlighted fields first.", kind: .error)
             case .noProfile, .editing: break
             }

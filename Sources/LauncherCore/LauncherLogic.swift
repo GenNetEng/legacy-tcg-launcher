@@ -238,7 +238,8 @@ public struct SettingsStore: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let data = try JSONEncoder().encode(stored)
-        try data.write(to: fileURL, options: .atomic)
+        // 0600 like the other launcher files (#62); the rename also tightens an older 0644 file.
+        try atomicWrite(data, to: fileURL, mode: 0o600)
     }
 
     public var bundleURL: URL {

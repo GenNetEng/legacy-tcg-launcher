@@ -2,7 +2,7 @@ import Foundation
 import LauncherCore
 
 /// Opener that blocks until `release()`, so a test can act while Play is awaiting the launch.
-private final class HeldOpener: AppOpening, @unchecked Sendable {
+final class HeldOpener: AppOpening, @unchecked Sendable {
     private let lock = NSLock()
     private var cont: CheckedContinuation<Void, Never>?
     private var released = false
