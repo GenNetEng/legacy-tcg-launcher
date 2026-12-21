@@ -525,6 +525,7 @@ await runClientPatchSheetChecks()
 runClientPatchStatusChecks()
 await runUpdateCheckChecks()
 runBumpVersionChecks()
+runTestServerChecks()
 runZipReaderChecks()
 do { try runCfgWriterHardeningChecks() } catch { check("writer hardening: setup", false, "\(error)") }
 runRealZipChecks()

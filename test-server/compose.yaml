@@ -25,7 +25,7 @@ services:
       - spirit-state:/srv/spirit-state
       - spirit-cache:/srv/spirit-cache
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 3)"]
+      test: ["CMD", "python", "-c", "import socket; [socket.create_connection(('127.0.0.1', p), 3) for p in (8000, 39389)]"]
       interval: 15s
       timeout: 5s
       start_period: 300s

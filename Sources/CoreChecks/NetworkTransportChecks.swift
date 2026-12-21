@@ -180,15 +180,63 @@ func runNetworkTransportChecks() async {
         }
         s2.stop()
     }
+
+    // #183 (test 1): another process bound only to loopback must stop the listener from starting.
+    // A free ephemeral port is used, so this runs even where 39389 is taken (the Docker test server).
+    if let holder = LoopbackPortHolder(port: 0) {
+        if let l = GamePortListener(port: holder.port) {
+            let started = await l.start()
+            check("game-port listener: does not start while a loopback-only socket holds the port", !started)
+            l.stop()
+        } else {
+            check("game-port listener: does not start while a loopback-only socket holds the port", true)
+        }
+        holder.close()
+    } else {
+        print("SKIP  game-port listener: could not open a loopback socket")
+    }
 }
 
-/// Listens on the real game port 39389 (loopback checks only); nil or `start() == false` when the port is taken.
+/// A loopback-only TCP socket on `port` (0 = any free port), SO_REUSEADDR set as most servers do. nil when it cannot be opened.
+final class LoopbackPortHolder {
+    private var fd: Int32
+    let port: Int
+    init?(port: Int) {
+        let s = socket(AF_INET, SOCK_STREAM, 0)
+        guard s >= 0 else { return nil }
+        var on: Int32 = 1
+        _ = setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))   // like most servers
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(port).bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0, listen(s, 1) == 0 else { Darwin.close(s); return nil }
+        var actual = sockaddr_in(); var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &actual) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(s, $0, &len) } }
+        self.fd = s
+        self.port = Int(UInt16(bigEndian: actual.sin_port))
+    }
+    func close() { if fd >= 0 { Darwin.close(fd); fd = -1 } }
+    deinit { close() }
+}
+
+/// Listens on the game port 39389 by default (loopback checks only); nil or `start() == false` when the port is taken.
 final class GamePortListener: @unchecked Sendable {
     private let listener: NWListener
-    init?() {
-        guard let port = NWEndpoint.Port(rawValue: UInt16(ServerProbe.gamePort)),
-              let l = try? NWListener(using: .tcp, on: port) else { return nil }
+    init?(port portNumber: Int = ServerProbe.gamePort) {
+        guard let port = NWEndpoint.Port(rawValue: UInt16(portNumber)),
+              let l = try? NWListener(using: Self.loopbackOnly(port)) else { return nil }
         listener = l
+    }
+    /// Loopback only and no endpoint reuse, so a second process on the same loopback port makes `start()` fail instead of sharing it (#183).
+    private static func loopbackOnly(_ port: NWEndpoint.Port) -> NWParameters {
+        let p = NWParameters.tcp
+        p.allowLocalEndpointReuse = false
+        p.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
+        return p
     }
     func start() async -> Bool {
         listener.newConnectionHandler = { $0.cancel() }
