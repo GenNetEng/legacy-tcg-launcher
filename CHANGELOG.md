@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.13.0] - 2026-12-20
+
+### Added
+- Help > Report an Issue opens the repository's issue form (`bug_report.yml`) with the app version and macOS version prefilled; nothing else is put in the URL and the app sends nothing itself (#190).
+- `BumpVersion <dev|rc|stable> --skip-feed` bumps `build-app.sh` only, and `BumpVersion feed <version> [--dry-run]` updates only `latest.json` after the release is published. `feed` refuses a version that is not above the channel's entry, a version above `VERSION`, and a non-canonical version (#189, #195, #196).
+
+### Changed
+- Release order: release PR with `--skip-feed`, build and publish, then a small feed PR. The repo check now requires the feed entry for `VERSION`'s channel to be not above `VERSION` (it may lag). `docs/releasing.md` is rewritten. A release workflow (#115) is closed won't fix.
+- The config writer's file opens share one inode-verified helper; no behavior change (#187).
+- The game-port check holds a loopback-only socket (#183); delete and inactive-window cancels of an edit probe are covered (#184); the test server's healthcheck covers port 39389 as well as 8000 (#75).
+- `CoreChecks` goes from 1461 to 1518 checks.
+
+### Known limitations
+- A real release through the new order has not run yet; this release is its first test. `feed` does not check that the release page exists.
+- The issue form's rendering and the Help menu click were not checked in the running app. Nothing was hand-tested in the packaged app.
+
 ## [0.12.0] - 2026-12-20
 
 ### Fixed
