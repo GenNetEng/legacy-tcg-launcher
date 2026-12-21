@@ -52,10 +52,17 @@ public enum VersionBump {
     private static func make(_ v: SemVer, pre: [String]) -> SemVer { SemVer(major: v.major, minor: v.minor, patch: v.patch, pre: pre) }
 
     /// The next version of `type` after `current`, per `~/.claude/docs/mvp-versioning.md`. Always strictly above `current`.
-    public static func next(from current: SemVer, type: BumpType) -> Result<SemVer, BumpRefusal> {
+    /// `major` (dev only) starts the next major version from a stable release: 0.13.0 gives 1.0.0-dev.1.
+    public static func next(from current: SemVer, type: BumpType, major: Bool = false) -> Result<SemVer, BumpRefusal> {
         func refuse(_ reason: String) -> Result<SemVer, BumpRefusal> { .failure(BumpRefusal(reason: reason)) }
         guard let stage = stage(current) else {
             return refuse("\(current) is not a stable, dev.N or rc.N version, so there is no defined next \(type.rawValue) version")
+        }
+        if major {
+            guard type == .dev, case .stable = stage else {
+                return refuse("--major starts a new major version from a stable release with dev; \(current) is not a stable release")
+            }
+            return .success(SemVer(major: current.major + 1, minor: 0, patch: 0, pre: ["dev", "1"]))
         }
         let result: SemVer
         switch (type, stage) {
@@ -184,13 +191,13 @@ public enum VersionBump {
 
     /// The whole bump: next version, the rewritten `VERSION` line and the rewritten `latest.json`.
     /// With `skipFeed` the feed is not read and `BumpPlan.feed` is the input text unchanged (see `feedPlan` for the later step).
-    public static func plan(script: String, feed: String, type: BumpType, skipFeed: Bool = false) -> Result<BumpPlan, BumpRefusal> {
+    public static func plan(script: String, feed: String, type: BumpType, skipFeed: Bool = false, major: Bool = false) -> Result<BumpPlan, BumpRefusal> {
         guard let current = readVersion(script: script) else {
             if case .failure(let r) = versionLine(script) { return .failure(r) }
             return .failure(BumpRefusal(reason: "the VERSION in build-app.sh is not a canonical version like 1.2.3 or 1.2.3-rc.1"))
         }
         let new: SemVer
-        switch next(from: current, type: type) {
+        switch next(from: current, type: type, major: major) {
         case .success(let v): new = v
         case .failure(let r): return .failure(r)
         }
@@ -217,6 +224,7 @@ public enum VersionBump {
 public enum BumpCommand {
     public static let usage = """
         usage: swift run BumpVersion <dev|rc|stable> [--skip-feed] [--dry-run]
+               swift run BumpVersion dev --major [--skip-feed] [--dry-run]   (stable release to the next major version)
                swift run BumpVersion feed <version> [--dry-run]
         """
 
@@ -224,14 +232,16 @@ public enum BumpCommand {
                            replace: (URL, URL) throws -> Void = { _ = try FileManager.default.replaceItemAt($0, withItemAt: $1) }) -> (status: Int32, output: String) {
         if arguments.first == "feed" { return runFeed(arguments: Array(arguments.dropFirst()), directory: directory, replace: replace) }
         var type: BumpType?
-        var dryRun = false, skipFeed = false
+        var dryRun = false, skipFeed = false, major = false
         for arg in arguments {
             if arg == "--dry-run" { dryRun = true }
             else if arg == "--skip-feed" { skipFeed = true }
+            else if arg == "--major" { major = true }
             else if type == nil, let t = BumpType(rawValue: arg) { type = t }
             else { return (2, "unexpected argument \"\(arg)\"\n" + usage) }
         }
         guard let type else { return (2, usage) }
+        if major && type != .dev { return (2, "--major goes with dev only\n" + usage) }
 
         let scriptPath = directory + "/build-app.sh", feedPath = directory + "/latest.json"
         guard let script = try? String(contentsOfFile: scriptPath, encoding: .utf8) else { return (1, "error: cannot read \(scriptPath)") }
@@ -243,7 +253,7 @@ public enum BumpCommand {
         }
 
         let plan: BumpPlan
-        switch VersionBump.plan(script: script, feed: feed, type: type, skipFeed: skipFeed) {
+        switch VersionBump.plan(script: script, feed: feed, type: type, skipFeed: skipFeed, major: major) {
         case .success(let p): plan = p
         case .failure(let r): return (1, "refused: \(r.reason)")
         }

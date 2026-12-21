@@ -296,6 +296,47 @@ func runBumpVersionChecks() {
     let badScript = feedAgainst("banana", "0.13.0")
     check("feed: an unparsable VERSION refuses (cannot compare), nothing written", badScript.status == 1 && badScript.feed == f0, badScript.output)
 
+    // MVP 1.0.0 item 1: `dev --major` starts the next major version from a stable release.
+    let m0 = bumpFeed([("stable", "0.13.0")])
+    let mSkip = setup(version: "0.13.0", feed: m0)
+    let majorDry = BumpCommand.run(arguments: ["dev", "--major", "--skip-feed", "--dry-run"], directory: mSkip)
+    check("major: dry run writes nothing and names 1.0.0-dev.1", majorDry.status == 0 && majorDry.output.contains("1.0.0-dev.1") && files(mSkip) == (bumpScript("0.13.0"), m0), majorDry.output)
+    let majorSkip = BumpCommand.run(arguments: ["dev", "--major", "--skip-feed"], directory: mSkip)
+    check("major: dev --major from stable 0.13.0 gives 1.0.0-dev.1; with --skip-feed latest.json is untouched",
+          majorSkip.status == 0 && files(mSkip) == (bumpScript("1.0.0-dev.1"), m0) && majorSkip.output.split(separator: "\n").last == "tag: v1.0.0-dev.1", majorSkip.output)
+    let mFull = setup(version: "0.13.0", feed: m0)
+    let majorFull = BumpCommand.run(arguments: ["--major", "dev"], directory: mFull)
+    check("major: without --skip-feed the dev entry is set too",
+          majorFull.status == 0 && files(mFull) == (bumpScript("1.0.0-dev.1"), bumpFeed([("stable", "0.13.0"), ("dev", "1.0.0-dev.1")])), majorFull.output)
+
+    for from in ["0.13.0-dev.1", "1.0.0-rc.1", "1.0.0-dev.1"] {
+        let d = setup(version: from, feed: m0)
+        let r = BumpCommand.run(arguments: ["dev", "--major"], directory: d)
+        check("major: dev --major from the pre-release \(from) is refused, nothing written",
+              r.status == 1 && r.output.hasPrefix("refused") && files(d) == (bumpScript(from), m0), r.output)
+        try? FileManager.default.removeItem(atPath: d)
+    }
+    let mUse = setup(version: "0.13.0", feed: m0)
+    check("major: --major with rc, stable or feed is a usage error (exit 2), nothing written",
+          BumpCommand.run(arguments: ["rc", "--major"], directory: mUse).status == 2
+          && BumpCommand.run(arguments: ["stable", "--major"], directory: mUse).status == 2
+          && BumpCommand.run(arguments: ["--major"], directory: mUse).status == 2
+          && BumpCommand.run(arguments: ["feed", "0.14.0", "--major"], directory: mUse).status == 2
+          && files(mUse) == (bumpScript("0.13.0"), m0))
+    check("major: usage text names --major", BumpCommand.usage.contains("--major"))
+
+    // 0.13.0 to 1.0.0 with the tool alone: dev --major, rc, stable.
+    let mPath = setup(version: "0.13.0", feed: m0)
+    let steps = [["dev", "--major"], ["rc"], ["stable"]].map { BumpCommand.run(arguments: $0, directory: mPath).status }
+    check("major: dev --major, rc and stable end at 1.0.0 with a canonical feed that drops the rc and dev entries",
+          steps == [0, 0, 0] && files(mPath) == (bumpScript("1.0.0"), bumpFeed([("stable", "1.0.0")])), "\(steps) \(files(mPath).0 ?? "nil")")
+    let mLag = setup(version: "0.13.0", feed: m0)
+    for args in [["dev", "--major", "--skip-feed"], ["rc", "--skip-feed"], ["stable", "--skip-feed"]] { _ = BumpCommand.run(arguments: args, directory: mLag) }
+    check("major: the skip-feed path ends at 1.0.0 and the lagging feed passes the repo check, then feed 1.0.0 sets it",
+          files(mLag) == (bumpScript("1.0.0"), m0) && SemVer.parse("1.0.0").map { VersionBump.feedIsNotAbove(version: $0, feed: m0) } == true
+          && BumpCommand.run(arguments: ["feed", "1.0.0"], directory: mLag).status == 0 && files(mLag).1 == bumpFeed([("stable", "1.0.0")]))
+    for d in [mSkip, mFull, mUse, mPath, mLag] { try? FileManager.default.removeItem(atPath: d) }
+
     // Item 8: the repo check allows a feed that lags VERSION (release not yet published) but never one that is ahead.
     func lagOK(_ version: String, _ entries: [(channel: String, version: String)]) -> Bool {
         guard let v = SemVer.parse(version) else { return false }
