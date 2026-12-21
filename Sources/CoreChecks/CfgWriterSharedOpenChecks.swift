@@ -56,7 +56,7 @@ func runCfgWriterSharedOpenChecks() throws {
         let err = apply(b) { unlink(cfg.path); mkfifo(cfg.path, 0o600) }
         var st = stat()
         let isFifo = lstat(cfg.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFIFO
-        check("shared open (\(label)): a FIFO at cake.cfg is refused with .io and not blocked on", err == .io, "\(String(describing: err))")
+        check("shared open (\(label)): a FIFO at cake.cfg ends in .io and is never blocked on (a hang here means O_NONBLOCK was lost)", err == .io, "\(String(describing: err))")
         check("shared open (\(label)): the FIFO is left in place and no temp remains", isFifo && tmpFiles(b).isEmpty, "\(tmpFiles(b))")
     }
 }
