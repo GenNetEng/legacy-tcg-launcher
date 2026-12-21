@@ -38,6 +38,23 @@ public enum HelpLinks {
         Entry(id: "updates", title: "About update checks", url: repo + "/blob/main/docs/user-guide.md#updates"),
     ]
 
+    /// Report an Issue: the issue form with the app and macOS versions prefilled. Nothing else is added (no profile, host or path).
+    public static func reportIssueURL(appVersion: String?, macOS: String) -> URL {
+        var c = URLComponents(string: repo + "/issues/new")!
+        c.queryItems = [
+            URLQueryItem(name: "template", value: "bug_report.yml"),
+            URLQueryItem(name: "version", value: appVersion ?? "dev"),
+            URLQueryItem(name: "macos", value: macOS),
+        ]
+        // URLComponents leaves "&", "+", "=" and "#" unescaped in query values; escape them so a value cannot add an item.
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=#"))
+        c.percentEncodedQuery = c.queryItems?.map {
+            ($0.name.addingPercentEncoding(withAllowedCharacters: allowed) ?? "") + "="
+                + (($0.value ?? "").addingPercentEncoding(withAllowedCharacters: allowed) ?? "")
+        }.joined(separator: "&")
+        return c.url!
+    }
+
     public static func url(_ id: String) -> URL? { all.first { $0.id == id }.flatMap { URL(string: $0.url) } }
 }
 

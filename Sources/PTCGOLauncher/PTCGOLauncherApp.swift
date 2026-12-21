@@ -41,10 +41,16 @@ struct PTCGOLauncherApp: App {
                 Button("How It Works…") { showHowItWorks = true }
                 Divider()
                 Button(HelpLinks.all[1].title + " ↗") { open("listingFormat") }
-                Button(HelpLinks.all[2].title + " ↗") { open("reportIssue") }
+                Button(HelpLinks.all[2].title + " ↗") { openReportIssue() }
                 Button(HelpLinks.all[3].title + " ↗") { open("disclaimer") }
             }
         }
+    }
+
+    private func openReportIssue() {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        NSWorkspace.shared.open(HelpLinks.reportIssueURL(appVersion: AppVersion.current(info: Bundle.main.infoDictionary),
+                                                         macOS: "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"))
     }
 
     private func open(_ id: String) { if let url = HelpLinks.url(id) { NSWorkspace.shared.open(url) } }

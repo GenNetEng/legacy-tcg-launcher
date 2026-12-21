@@ -113,7 +113,7 @@ The first Play saves your original `cake.cfg` as `cake.cfg.orig` in the same fol
 - **A server shows Offline but others work**: check the Server URL and Hostname on the Edit tab.
 - **A listing "Couldn't load"**: the URL must be https, return the file directly (no redirect), and match the [format](listing-format.md).
 - **Profiles file unreadable**: the launcher leaves it untouched and says so. Fix or remove `~/Library/Application Support/PTCGOLauncher/profiles.json`.
-- **Something else**: Help > Report an Issue… opens the issue tracker.
+- **Something else**: Help > Report an Issue… opens a GitHub issue form in your browser with your SparkLab and macOS versions filled in. Those two versions are in the link, so GitHub sees them when the page opens; nothing else is included, and the form is posted only when you submit it.
 
 ## Related projects
 
