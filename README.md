@@ -22,7 +22,7 @@ This launcher builds on community work. If you want to run a server, use Windows
 
 ## Install from a release
 
-Releases are beta builds for testers: expect rough edges and report problems as GitHub issues.
+Report problems as GitHub issues: Help > Report an Issue in the app opens the form with your versions filled in.
 
 Requires Apple silicon and macOS 14 or newer.
 

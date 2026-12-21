@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 
 APP_NAME="PTCGOLauncher"
 BUNDLE_ID="local.ptcgo.PTCGOLauncher"
-VERSION="0.13.0"
+VERSION="1.0.0"
 DISPLAY_NAME="SparkLab's Legacy TCG Launcher" # keep equal to AppInfo.displayName (CoreChecks verifies)
 
 swift build -c release --product "$APP_NAME"

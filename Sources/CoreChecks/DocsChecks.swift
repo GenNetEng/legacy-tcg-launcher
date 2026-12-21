@@ -96,8 +96,13 @@ func runInstallerDocsChecks() {
     check("installer docs: releasing.md lists the zip, the package and a .sha256 for each",
           releasing.contains("PTCGOLauncher-<version>-macos-arm64.zip") && releasing.contains("PTCGOLauncher-<version>-macos-arm64.pkg")
           && releasing.contains("`<file>.sha256` for each"))
-    check("installer docs: releasing.md reminds to update the Welcome text when leaving pre-release",
-          releasing.contains("`tools/installer/resources/welcome.html`) says the launcher is currently a pre-release (beta) version"))
+    check("installer docs: releasing.md reminds to update the Welcome text if the installer is ever signed",
+          releasing.contains("`tools/installer/resources/welcome.html`) says the installer is unsigned and not notarized"))
+    // MVP 1.0.0 items 5 and 6: the first full release no longer calls itself a pre-release or beta.
+    check("1.0.0: Welcome text still says the installer is unsigned and no longer says pre-release or beta",
+          welcome.localizedCaseInsensitiveContains("unsigned") && !welcome.localizedCaseInsensitiveContains("pre-release") && !welcome.localizedCaseInsensitiveContains("beta"))
+    check("1.0.0: README no longer calls releases beta builds",
+          !readme.localizedCaseInsensitiveContains("beta") && !readme.localizedCaseInsensitiveContains("pre-release"))
     check("installer docs: Welcome text points to Open Anyway, not right-click",
           welcome.contains("Open Anyway") && !welcome.localizedCaseInsensitiveContains("right-click"))
 }

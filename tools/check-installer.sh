@@ -153,14 +153,14 @@ if pkgutil --expand "$PKG" "$WORK/real" 2>/dev/null; then
     if grep -q 'hostArchitectures="arm64"' "$dist" && grep -Eq 'os-version[^>]*min="14(\.0)?"' "$dist"; then
         ok "9  package requires arm64 and macOS 14"
     else bad "9  package requires arm64 and macOS 14" "Distribution lacks hostArchitectures=\"arm64\" or os-version min=\"14.0\""; fi
-    # --- 9a. Welcome screen carries the unsigned and pre-release wording ---------------------
+    # --- 9a. Welcome screen carries the unsigned wording ---------------------
     welcome="$(find "$WORK/real/Resources" -iname 'welcome.html' 2>/dev/null | head -n 1)"
-    if [ -n "$welcome" ] && grep -qi 'unsigned' "$welcome" && grep -qi 'pre-release' "$welcome"; then
-        ok "9a package has a Welcome screen mentioning unsigned and pre-release"
-    else bad "9a package has a Welcome screen mentioning unsigned and pre-release" "welcome.html: ${welcome:-missing}"; fi
+    if [ -n "$welcome" ] && grep -qi 'unsigned' "$welcome"; then
+        ok "9a package has a Welcome screen mentioning unsigned"
+    else bad "9a package has a Welcome screen mentioning unsigned" "welcome.html: ${welcome:-missing}"; fi
 else
     bad "9  package requires arm64 and macOS 14" "real package missing or unreadable"
-    bad "9a package has a Welcome screen mentioning unsigned and pre-release" "real package missing or unreadable"
+    bad "9a package has a Welcome screen mentioning unsigned" "real package missing or unreadable"
 fi
 
 echo "---- $pass passed, $fail failed"

@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [1.0.0] - 2026-12-20
+
+First full release. No change to what the app does since 0.13.0.
+
+### Added
+- `BumpVersion dev --major` starts the next major version from a stable release (0.13.0 to 1.0.0-dev.1) (#202).
+
+### Changed
+- The installer Welcome screen, the README install section and the installer package check no longer call the launcher pre-release or beta. The installer is still unsigned and not notarized, and the Welcome screen says so.
+- `docs/releasing.md`: a full release is published without `--prerelease`.
+- `CoreChecks` goes from 1518 to 1530 checks.
+
+### Hand-test
+- The owner ran `docs/hand-test.md` on the installed 0.13.0 on macOS 26.6.2: 39 of 40 checks pass, check 29 (quitting the launcher mid-swap) was not tested by hand, none failed.
+
+### Known limitations
+- Tested on macOS 26.6.2 only; the app requires macOS 14 or newer. Apple silicon only. Unsigned and not notarized.
+- `package-release.sh` still prints `--prerelease` in its example publish command (leave it out for a full release).
+
 ## [0.13.0] - 2026-12-20
 
 ### Added
