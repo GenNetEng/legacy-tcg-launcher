@@ -223,6 +223,39 @@ private func runModelFollowUpChecks() async {
         check("edit-cancel: the new result lands", end == .online, "got \(String(describing: end))")
         r.prober.release(urlNew)
     } catch { check("edit-cancel: setup", false, "\(error)") }
+
+    // #184 (test 2): deleting a profile while its edit probe is in flight leaves no mark and no task behind.
+    do {
+        let r = try await MainActor.run { try rig() }
+        r.prober.hold(urlNew)
+        await MainActor.run {
+            r.m.beginEditing(); r.m.updateDraft { $0.config = cfg(urlNew) }; _ = r.m.commitEdit()
+        }
+        check("delete-cancel: edit probe in flight", await until { r.prober.count(urlNew) == 1 })
+        await MainActor.run { r.m.deleteSelected() }
+        r.prober.release(urlNew)
+        try? await Task.sleep(for: .milliseconds(100)) // let the cancelled probe return and finish; a stale write would land now
+        let left = await MainActor.run { (r.m.pendingProbeCount, r.m.statuses[r.a]) }
+        check("delete-cancel: no probe task and no status entry for the deleted profile", left.0 == 0 && left.1 == nil, "got \(left)")
+    } catch { check("delete-cancel: setup", false, "\(error)") }
+
+    // #184 (test 3): an edit probe cancelled by a re-edit while the window is inactive does not leave a stuck checking mark.
+    do {
+        let r = try await MainActor.run { try rig() }
+        r.prober.hold(urlNew)
+        await MainActor.run {
+            r.m.beginEditing(); r.m.updateDraft { $0.config = cfg(urlNew) }; _ = r.m.commitEdit()
+        }
+        check("inactive-cancel: edit probe in flight", await until { r.prober.count(urlNew) == 1 })
+        await MainActor.run {
+            r.m.setActive(false)
+            r.m.beginEditing(); r.m.updateDraft { $0.config = cfg(urlA) }; _ = r.m.commitEdit()
+        }
+        r.prober.release(urlNew)
+        try? await Task.sleep(for: .milliseconds(100)) // let the cancelled probe return; a stuck mark or a stale result would show now
+        let st = await MainActor.run { r.m.statuses[r.a]?.state }
+        check("inactive-cancel: no status entry once the cancelled probe has returned (no stuck checking mark)", st == nil, "got \(String(describing: st))")
+    } catch { check("inactive-cancel: setup", false, "\(error)") }
 }
 
 private final class ObservedFlag: @unchecked Sendable {
