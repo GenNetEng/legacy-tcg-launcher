@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/); each MVP is a minor version.
 
+## [0.12.0] - 2026-12-20
+
+### Fixed
+- Config writer (#66, #67, #68, #69): the new `cake.cfg` is flushed with a full disk flush and the folder is synced after the rename (#67); the old file's extended attributes and ACL are copied over, best effort (#68); a `cake.cfg` swapped for another file during Play is refused, and the first backup is read from the file that was checked (#66). Two Play applies racing refuse the loser with an I/O error.
+- Probe (#160, #56, #51): a version URL ending in `index.php`, `version.yaml`, `app.js` and similar is read as a file (more extensions; one trailing dot ignored; dotted directories such as `spirit.v2` stay directories) (#160). A cancelled edit probe no longer clears a newer probe's checking mark (#56).
+- `settings.json` is written with mode 0600 like `profiles.json`; an older 0644 file is tightened on the next save (#62).
+- Bundle errors are cleared by a typed flag instead of matching the status text (#60). Launch errors starting "cake.cfg" are no longer cleared when the bundle changes.
+
+### Changed
+- New checks: failed profile save leaves no temp file (#71), selection change during Play keeps the last applied profile (#63), version parsing of a non-string or dotless build (#53), a probe body cap (#52), an observation check for the refreshing state (#161), and writer and locator gaps (#69). The game-port check runs its own listener instead of depending on port 39389 (#51); it skips when the port is taken. Real-time sleeps in the model checks wait on the launch probe instead (#55).
+- Imported names already lose invisible format characters and keep emoji joiners; pinned by checks, no code change (#59).
+- `CoreChecks` goes from 1405 to 1461 checks.
+- Not changed by owner decision: the not-found profile error keeps its id (#70, won't fix).
+
+### Known limitations
+- The game-port listener check can pass while another loopback-only process holds the port (#183). No check covers a delete or inactive-window cancel of an edit probe (#184).
+- Nothing was hand-tested in the packaged app.
+
 ## [0.11.0] - 2026-12-20
 
 ### Fixed
