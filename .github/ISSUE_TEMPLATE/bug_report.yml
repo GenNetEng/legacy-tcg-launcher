@@ -1,0 +1,34 @@
+name: Report an issue
+description: Something not working, or something you want changed
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: input
+    id: version
+    attributes:
+      label: SparkLab version
+      description: Filled in when you use Help > Report an Issue…
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Filled in when you use Help > Report an Issue…
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server software (if you know it)
+      description: For example Spirit-PTCGO or Revival. Do not paste server addresses you want kept private.

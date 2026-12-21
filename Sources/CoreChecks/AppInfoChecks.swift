@@ -37,6 +37,8 @@ func runAppInfoChecks() {
           Set(links.map(\.id)) == ["userGuide", "listingFormat", "reportIssue", "disclaimer", "updates"])
     check("help links: the listing format doc exists in the source tree", FileManager.default.fileExists(atPath: "docs/listing-format.md"))
 
+    runReportIssueChecks()
+
     let script = (try? String(contentsOfFile: "build-app.sh", encoding: .utf8)) ?? ""
     check("build-app.sh: DISPLAY_NAME equals the display name and feeds the bundle name and display name",
           script.contains("DISPLAY_NAME=\"\(AppInfo.displayName)\"")
@@ -62,4 +64,38 @@ func runWatermarkLayoutChecks() {
     let zero = WatermarkLayout(heroSize: .zero)
     check("watermark: zero-size hero is safe", zero.size == 360)
     check("watermark: extends past the bottom edge of the hero", big.dy + big.size > 800, "\(big.dy + big.size)")
+}
+
+/// 0.13.0 plan tests 5 to 8 (#190): Report an Issue opens the issue form with the app and macOS versions prefilled.
+func runReportIssueChecks() {
+    let url = HelpLinks.reportIssueURL(appVersion: "0.13.0", macOS: "26.1.0")
+    let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    let items = (comps?.queryItems ?? []).map { "\($0.name)=\($0.value ?? "")" }.sorted()
+    check("report issue: form template, app version and macOS version, nothing else in the query",
+          items == ["macos=26.1.0", "template=bug_report.yml", "version=0.13.0"], items.joined(separator: "&"))
+    check("report issue: stays on this repo's issues/new over https",
+          comps?.scheme == "https" && comps?.host == "github.com" && comps?.path == "/GenNetEng/legacy-tcg-launcher/issues/new"
+          && comps?.user == nil && comps?.fragment == nil, url.absoluteString)
+    check("report issue: no version (development build) says dev",
+          URLComponents(url: HelpLinks.reportIssueURL(appVersion: nil, macOS: "26.1.0"), resolvingAgainstBaseURL: false)?
+              .queryItems?.first { $0.name == "version" }?.value == "dev")
+
+    let form = (try? String(contentsOfFile: ".github/ISSUE_TEMPLATE/bug_report.yml", encoding: .utf8)) ?? ""
+    let ids = form.split(separator: "\n").compactMap { line -> String? in
+        let t = line.trimmingCharacters(in: .whitespaces)
+        return t.hasPrefix("id: ") ? String(t.dropFirst(4)) : nil
+    }
+    check("report issue: form file has version and macos fields and the bug label",
+          ids.contains("version") && ids.contains("macos") && form.contains("labels: [\"bug\"]") && form.contains("name:"), ids.joined(separator: ","))
+    let config = (try? String(contentsOfFile: ".github/ISSUE_TEMPLATE/config.yml", encoding: .utf8)) ?? ""
+    check("report issue: config allows blank issues and links the user guide",
+          config.contains("blank_issues_enabled: true") && config.contains("docs/user-guide.md"))
+
+    let hostile = HelpLinks.reportIssueURL(appVersion: "1.0 beta&x=1#frag", macOS: "26 ä/?=")
+    let hc = URLComponents(url: hostile, resolvingAgainstBaseURL: false)
+    check("report issue: spaces and symbols are percent-encoded and cannot add query items or a fragment",
+          hc?.queryItems?.count == 3 && hc?.fragment == nil
+          && hc?.queryItems?.first { $0.name == "version" }?.value == "1.0 beta&x=1#frag"
+          && hc?.queryItems?.first { $0.name == "macos" }?.value == "26 ä/?=" && !hostile.absoluteString.contains(" "),
+          hostile.absoluteString)
 }

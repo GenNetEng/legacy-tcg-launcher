@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: User guide
+    url: https://github.com/GenNetEng/legacy-tcg-launcher/blob/main/docs/user-guide.md
+    about: Troubleshooting steps for common problems.

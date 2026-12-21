@@ -34,6 +34,10 @@ Only for a server whose card offers **Apply server patch…**:
 - When the user presses **Apply server patch…**, the launcher downloads the patch zip from the profile's own host over https (50 MiB cap; the Revival patch is about 2 MB) and shows what it contains. Nothing is installed until the user agrees.
 - For a profile with an installed patch, the launcher downloads the zip again, once per profile per launcher session, to notice a changed patch. That download is capped at the approved zip's size plus 1 MiB (about 3 MB for the Revival patch); a longer answer counts as a changed patch.
 
+## Report an Issue
+
+Help > Report an Issue… sends nothing from the launcher. It opens a GitHub issue form in the browser with the app version and macOS version in the address; the user then submits the form or closes it. No profile, server or path is included.
+
 ## What it does not do
 
 It does not log in, send account or deck data, send the user's name, or contact any host other than the profile's own (and the listing host, for listings). The game itself makes its own connections once it is running; those are not the launcher's.
