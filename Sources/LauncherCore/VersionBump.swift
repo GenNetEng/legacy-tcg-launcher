@@ -62,8 +62,7 @@ public enum VersionBump {
             guard type == .dev, case .stable = stage else {
                 return refuse("--major starts a new major version from a stable release with dev; \(current) is not a stable release")
             }
-            let result = SemVer(major: current.major + 1, minor: 0, patch: 0, pre: ["dev", "1"])
-            return .success(result)
+            return .success(SemVer(major: current.major + 1, minor: 0, patch: 0, pre: ["dev", "1"]))
         }
         let result: SemVer
         switch (type, stage) {
