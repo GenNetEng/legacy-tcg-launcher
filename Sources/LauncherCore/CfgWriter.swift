@@ -12,6 +12,12 @@ public struct CfgWriter: Sendable {
     public let bundle: GameBundle
     private let isGameRunning: @Sendable () -> Bool
 
+    /// Test seams. `beforeRename` runs after the temp file is ready and before the final check and rename (a check swaps the file here).
+    /// `syncLog` receives "flush-temp", "rename" and "sync-dir" as they happen. `attributeCopier` replaces the xattr/ACL copy (src fd, dst fd) -> status.
+    package var beforeRename: (@Sendable () -> Void)?
+    package var syncLog: (@Sendable (String) -> Void)?
+    package var attributeCopier: (@Sendable (Int32, Int32) -> Int32)?
+
     public init(bundle: GameBundle, isGameRunning: (@Sendable () -> Bool)? = nil) {
         self.bundle = bundle
         self.isGameRunning = isGameRunning ?? { BundleLocator.isRunning(bundle) }
@@ -27,18 +33,50 @@ public struct CfgWriter: Sendable {
         var info = stat()
         guard lstat(cfg, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw CfgWriterError.io }
         let mode = info.st_mode & 0o777
+        let (dev, ino) = (info.st_dev, info.st_ino)
 
         try backupOnce(cfg, to: dir.appendingPathComponent("cake.cfg.orig").path, mode: mode)
 
         let temp = dir.appendingPathComponent(".cake-\(UUID().uuidString).tmp").path
-        try writeNew(temp, data: data, mode: mode)
+        try writeNew(temp, data: data, mode: mode, full: true)
+        copyAttributes(from: cfg, to: temp)
+        beforeRename?()
         // Re-check just before the swap: the game may have started meanwhile.
         guard !isGameRunning() else { unlink(temp); throw CfgWriterError.gameRunning }
+        // The file we are about to replace must still be the one we read the mode from (#66).
+        var now = stat()
+        guard lstat(cfg, &now) == 0, (now.st_mode & S_IFMT) == S_IFREG, now.st_dev == dev, now.st_ino == ino else {
+            unlink(temp); throw CfgWriterError.io
+        }
         guard rename(temp, cfg) == 0 else {
             let code = errno
             unlink(temp)
             throw Self.map(code)
         }
+        syncLog?("rename")
+        syncDirectory(dir.path)
+    }
+
+    /// Makes the rename itself durable (#67). Best effort: the new config has already landed, so a failure here is not an error.
+    private func syncDirectory(_ path: String) {
+        let fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        if fcntl(fd, F_FULLFSYNC) != 0 { _ = fsync(fd) }
+        syncLog?("sync-dir")
+    }
+
+    /// Copies extended attributes and the ACL from the old file to the new one (#68). Best effort: the config write matters more.
+    /// The owner is not copied: a user who can replace the file already owns it.
+    private func copyAttributes(from source: String, to dest: String) {
+        let src = open(source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard src >= 0 else { return }
+        defer { close(src) }
+        let dst = open(dest, O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard dst >= 0 else { return }
+        defer { close(dst) }
+        if let attributeCopier { _ = attributeCopier(src, dst); return }
+        _ = fcopyfile(src, dst, nil, copyfile_flags_t(COPYFILE_XATTR | COPYFILE_ACL))
     }
 
     private static func map(_ code: Int32) -> CfgWriterError {
@@ -46,7 +84,7 @@ public struct CfgWriter: Sendable {
     }
 
     /// Creates `path` exclusively with `mode`, writes all of `data`, fsyncs.
-    private func writeNew(_ path: String, data: Data, mode: mode_t) throws {
+    private func writeNew(_ path: String, data: Data, mode: mode_t, full: Bool = false) throws {
         let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
         guard fd >= 0 else { throw Self.map(errno) }
         var ok = fchmod(fd, mode) == 0
@@ -62,7 +100,13 @@ public struct CfgWriter: Sendable {
                 return true
             }
         }
-        ok = ok && fsync(fd) == 0
+        if ok && full {
+            // F_FULLFSYNC flushes the disk's own cache too; fall back to fsync where the volume cannot (#67).
+            ok = fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
+            syncLog?("flush-temp")
+        } else {
+            ok = ok && fsync(fd) == 0
+        }
         ok = (close(fd) == 0) && ok
         guard ok else { unlink(path); throw CfgWriterError.io }
     }
