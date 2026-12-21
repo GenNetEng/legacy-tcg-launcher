@@ -528,6 +528,7 @@ runBumpVersionChecks()
 runTestServerChecks()
 runZipReaderChecks()
 do { try runCfgWriterHardeningChecks() } catch { check("writer hardening: setup", false, "\(error)") }
+do { try runCfgWriterSharedOpenChecks() } catch { check("writer shared open: setup", false, "\(error)") }
 runRealZipChecks()
 await runStoreHygieneChecks()
 await runRealBundleChecks()

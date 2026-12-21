@@ -17,6 +17,8 @@ public struct CfgWriter: Sendable {
     package var beforeRename: (@Sendable () -> Void)?
     package var syncLog: (@Sendable (String) -> Void)?
     package var attributeCopier: (@Sendable (Int32, Int32) -> Int32)?
+    /// Runs right after the first lstat and before the old file is opened (a check swaps the file here).
+    package var afterStat: (@Sendable () -> Void)?
 
     public init(bundle: GameBundle, isGameRunning: (@Sendable () -> Bool)? = nil) {
         self.bundle = bundle
@@ -34,6 +36,7 @@ public struct CfgWriter: Sendable {
         guard lstat(cfg, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw CfgWriterError.io }
         let mode = info.st_mode & 0o777
         let (dev, ino) = (info.st_dev, info.st_ino)
+        afterStat?()
 
         try backupOnce(cfg, to: dir.appendingPathComponent("cake.cfg.orig").path, dev: dev, ino: ino)
 
