@@ -38,7 +38,15 @@ func runCfgWriterHardeningChecks() throws {
         let log = Log()
         w.syncLog = { log.add($0) }
         try w.apply(p)
-        check("writer: flush temp, rename, then sync the directory, in that order", log.events == ["flush-temp", "rename", "sync-dir"], "\(log.events)")
+        check("writer: flush temp (full or fallback), rename, then sync the directory, in that order", (log.events == ["fullfsync", "rename", "sync-dir"] || log.events == ["fsync-fallback", "rename", "sync-dir"]), "\(log.events)")
+    }
+
+    // #66: the first backup is read from the file apply statted and holds its bytes
+    do {
+        let b = try fixture()
+        try CfgWriter(bundle: b, isGameRunning: { false }).apply(p)
+        let backup = b.cfgURL.deletingLastPathComponent().appendingPathComponent("cake.cfg.orig")
+        check("writer: the first backup holds the file apply started from", (try? String(contentsOf: backup, encoding: .utf8)) == original)
     }
 
     // 3 and 4: #68 extended attributes and ACL survive the rename
@@ -64,8 +72,15 @@ func runCfgWriterHardeningChecks() throws {
             acl_free(UnsafeMutableRawPointer(acl)); return true
         }
         if ok, chmodRun.terminationStatus == 0, hasACL(b) {
+            func aclText(_ b: GameBundle) -> String? {
+                guard let acl = acl_get_file(b.cfgURL.path, ACL_TYPE_EXTENDED), let t = acl_to_text(acl, nil) else { return nil }
+                defer { acl_free(UnsafeMutableRawPointer(acl)); acl_free(t) }
+                return String(cString: t)
+            }
+            func perms(_ b: GameBundle) -> mode_t { var st = stat(); lstat(b.cfgURL.path, &st); return st.st_mode & 0o7777 }
+            let before = (aclText(b), perms(b))
             try CfgWriter(bundle: b, isGameRunning: { false }).apply(p)
-            check("writer: an ACL entry on cake.cfg survives apply", hasACL(b))
+            check("writer: the same ACL entry and the same file mode survive apply", before.0 != nil && aclText(b) == before.0 && perms(b) == before.1, "\(String(describing: before)) -> \(String(describing: aclText(b))) \(perms(b))")
         } else { print("SKIP  writer: ACL (could not set an ACL on this volume)") }
         // a failing attribute copy never blocks the write
         let b2 = try fixture()
@@ -107,7 +122,7 @@ func runCfgWriterHardeningChecks() throws {
         var err: Error?
         do { try CfgWriter(bundle: b, isGameRunning: { false }).apply(p) } catch { err = error }
         chflags(b.cfgURL.path, 0)
-        check("writer: a failed rename is reported", err != nil, "\(String(describing: err))")
+        check("writer: a failed rename is reported as denied (from the rename)", (err as? CfgWriterError) == .appManagementDenied, "\(String(describing: err))")
         check("writer: a failed rename leaves no temp file and the old config", tmpFiles(b).isEmpty && text(b) == before, "\(tmpFiles(b))")
     }
 

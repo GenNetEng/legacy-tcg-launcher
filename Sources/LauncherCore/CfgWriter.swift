@@ -35,11 +35,10 @@ public struct CfgWriter: Sendable {
         let mode = info.st_mode & 0o777
         let (dev, ino) = (info.st_dev, info.st_ino)
 
-        try backupOnce(cfg, to: dir.appendingPathComponent("cake.cfg.orig").path, mode: mode)
+        try backupOnce(cfg, to: dir.appendingPathComponent("cake.cfg.orig").path, dev: dev, ino: ino)
 
         let temp = dir.appendingPathComponent(".cake-\(UUID().uuidString).tmp").path
-        try writeNew(temp, data: data, mode: mode, full: true)
-        copyAttributes(from: cfg, to: temp)
+        try writeNew(temp, data: data, mode: mode, full: true, attributesFrom: (cfg, dev, ino))
         beforeRename?()
         // Re-check just before the swap: the game may have started meanwhile.
         guard !isGameRunning() else { unlink(temp); throw CfgWriterError.gameRunning }
@@ -66,15 +65,15 @@ public struct CfgWriter: Sendable {
         syncLog?("sync-dir")
     }
 
-    /// Copies extended attributes and the ACL from the old file to the new one (#68). Best effort: the config write matters more.
-    /// The owner is not copied: a user who can replace the file already owns it.
-    private func copyAttributes(from source: String, to dest: String) {
-        let src = open(source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    /// Copies extended attributes and the ACL from the old file onto the open new file (#68). Best effort: the config write
+    /// matters more. The source must still be the file we statted (and never a FIFO, hence O_NONBLOCK); otherwise nothing is
+    /// copied. The owner is not copied: a user who can replace the file already owns it.
+    private func copyAttributes(from source: (path: String, dev: dev_t, ino: ino_t), toFD dst: Int32) {
+        let src = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard src >= 0 else { return }
         defer { close(src) }
-        let dst = open(dest, O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard dst >= 0 else { return }
-        defer { close(dst) }
+        var st = stat()
+        guard fstat(src, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_dev == source.dev, st.st_ino == source.ino else { return }
         if let attributeCopier { _ = attributeCopier(src, dst); return }
         _ = fcopyfile(src, dst, nil, copyfile_flags_t(COPYFILE_XATTR | COPYFILE_ACL))
     }
@@ -84,7 +83,7 @@ public struct CfgWriter: Sendable {
     }
 
     /// Creates `path` exclusively with `mode`, writes all of `data`, fsyncs.
-    private func writeNew(_ path: String, data: Data, mode: mode_t, full: Bool = false) throws {
+    private func writeNew(_ path: String, data: Data, mode: mode_t, full: Bool = false, attributesFrom: (path: String, dev: dev_t, ino: ino_t)? = nil) throws {
         let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
         guard fd >= 0 else { throw Self.map(errno) }
         var ok = fchmod(fd, mode) == 0
@@ -100,10 +99,13 @@ public struct CfgWriter: Sendable {
                 return true
             }
         }
+        if ok, let attributesFrom { copyAttributes(from: attributesFrom, toFD: fd) }   // before the flush, so it is covered by it
         if ok && full {
-            // F_FULLFSYNC flushes the disk's own cache too; fall back to fsync where the volume cannot (#67).
-            ok = fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
-            syncLog?("flush-temp")
+            // F_FULLFSYNC flushes the disk's own cache too. Fall back to fsync only where the volume cannot do it (#67);
+            // any other error (EIO) is a real failure and must not be hidden by a following fsync.
+            if fcntl(fd, F_FULLFSYNC) == 0 { syncLog?("fullfsync") }
+            else if errno == ENOTSUP || errno == EINVAL, fsync(fd) == 0 { syncLog?("fsync-fallback") }
+            else { ok = false }
         } else {
             ok = ok && fsync(fd) == 0
         }
@@ -113,10 +115,15 @@ public struct CfgWriter: Sendable {
 
     /// Backup is written to a temp file, fsynced, then hard-linked into place, so a
     /// crash can never leave a truncated `cake.cfg.orig`. Mode 0600 (holds secrets).
-    private func backupOnce(_ source: String, to backup: String, mode: mode_t) throws {
+    private func backupOnce(_ source: String, to backup: String, dev: dev_t, ino: ino_t) throws {
         var existing = stat()
         if lstat(backup, &existing) == 0 { return }  // keep the first backup
-        guard let original = FileManager.default.contents(atPath: source) else { throw CfgWriterError.io }
+        // Read the very file we statted: a file swapped in meanwhile must never become the first backup.
+        let src = open(source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard src >= 0 else { throw CfgWriterError.io }
+        var st = stat()
+        guard fstat(src, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_dev == dev, st.st_ino == ino else { close(src); throw CfgWriterError.io }
+        guard let original = try? FileHandle(fileDescriptor: src, closeOnDealloc: true).readToEnd() else { throw CfgWriterError.io }
         let temp = bundle.cfgURL.deletingLastPathComponent().appendingPathComponent(".cake-bak-\(UUID().uuidString).tmp").path
         try writeNew(temp, data: original, mode: 0o600)
         defer { unlink(temp) }
